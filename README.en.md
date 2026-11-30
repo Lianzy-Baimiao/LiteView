@@ -41,7 +41,10 @@ Pause a GIF, step backward and forward one frame at a time, or export the curren
 
 ## Features
 
-- Viewing: browse the folder (hold to keep going), wheel zoom, lock zoom, full screen, always on top; on Windows also a borderless mode (the window is the size of the image) and printing.
+- Viewing: browse a folder (hold to keep going), zoom with the wheel, lock zoom, go full screen or keep the window on top. Right-click and choose **Open file…** to open an image from another folder in the same window.
+- The area around an image follows the theme by default. Choose **Settings → Viewing → Background → Custom…** and click the swatch to change its color. This does not change the image, its transparency checkerboard, or see-through borderless viewing.
+- In a floating borderless window on Windows, **Margin opacity** ranges from 0% (desktop shows through) to 100% (solid color). **Auto** restores the previous behavior. Decorated, maximized, full-screen and editing windows stay opaque. If you switched from a decorated window, restart once in borderless mode to enable desktop composition.
+- Windows: printing and borderless viewing. By default the borderless window follows the image. Select **Keep window size when borderless** in the right-click **Window** menu to keep the window steady when browsing or zooming. **Show outline when borderless** is a separate option.
 - Animation: GIF / APNG / animated WebP play automatically, with speed control, frame stepping and current-frame export; large animations beyond the cache are decoded on demand in the background. On Windows, transparent WebM stickers open once the system's VP9 Video Extensions are installed.
 - Formats: common bitmaps, SVG (redrawn at screen resolution when zoomed in, so it stays sharp), JPEG XL, embedded RAW previews, flattened PSD; HEIC / AVIF and others depend on system codec extensions on Windows. Not every file opens unconditionally.
 - Editing: crop, resize, rotate, shapes, text, brushes, undo / redo; animations are view-only.

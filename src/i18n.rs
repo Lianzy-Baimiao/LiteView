@@ -87,6 +87,7 @@ strings! {
     speed: "播放速度", "Playback speed";
     anim_no_edit: "动图不支持编辑", "Animated images can't be edited";
     // 右键菜单
+    open_file: "打开文件…", "Open file…";
     copy_image: "复制图片", "Copy image";
     copy_path: "复制文件路径", "Copy file path";
     save_as: "另存为…", "Save as…";
@@ -181,6 +182,13 @@ strings! {
     s_bg_black: "黑", "Black";
     s_bg_white: "白", "White";
     s_bg_checker: "棋盘格", "Checkerboard";
+    s_bg_custom: "自定义…", "Custom…";
+    s_margin_opacity: "留白不透明度", "Margin opacity";
+    s_opacity_auto: "自动", "Auto";
+    s_opacity_auto_tip: "恢复默认：普通图片留白不透明；原本透出桌面的透明图保持原样。", "Restore the default: opaque margins for ordinary images; keep the existing see-through effect for transparent images.";
+    s_opacity_hint: "仅在未最大化的无边框窗口中透出桌面，不影响图片和工具栏。", "Only the margins of a non-maximized borderless window show the desktop. The image and toolbar are unchanged.";
+    s_opacity_restart: "以无边框模式重新打开 LiteView 后，留白才能透出桌面。", "Restart LiteView in borderless mode to let the margins show the desktop.";
+    s_opacity_unavailable: "此设备当前无法透出桌面，留白仍按不透明显示。", "Desktop transparency is unavailable on this device; the margins remain opaque.";
     s_double: "双击", "Double-click";
     s_double_fit: "适应窗口 / 100%", "Fit / 100%";
     s_double_full: "全屏", "Full screen";
@@ -218,6 +226,8 @@ strings! {
     keys_table: "操作|查看|编辑\n上一张 / 下一张|← → / PgUp PgDn / 鼠标侧键；按住连续翻|—\n第一张 / 最后一张|Home / End|—\n缩放|滚轮 / Ctrl+= / Ctrl+- / + -|同左\n适应窗口 / 100%|Ctrl+0 / Ctrl+1，双击切换|Ctrl+0 / Ctrl+1\n平移|左键拖动|空格 + 左键拖动 / 中键拖动\n全屏|F11|F11\n无边框（Windows）|Ctrl+B|—\n动图 播放 / 暂停|空格|—\n上一帧 / 下一帧|, / .|—\n旋转|Ctrl+R / Ctrl+Shift+R|同左（改像素）\n编辑 / 打码|E / M|—\n复制 / 剪切 / 粘贴|Ctrl+C / — / Ctrl+V|Ctrl+C / Ctrl+X / Ctrl+V\n复制文件路径|Ctrl+Shift+C|—\n全选 / 删除选区|—|Ctrl+A / Del\n裁剪到选区 / 调整大小|—|Ctrl+Shift+X / Ctrl+W\n撤销 / 重做|—|Ctrl+Z / Ctrl+Y\n保存 / 另存为|Ctrl+S / Ctrl+Shift+S|Ctrl+S / Ctrl+Shift+S\n删除文件|Del / Shift+Del|—\n重命名 / 图片信息|F2 / I|—\n打开 / 设置|Ctrl+O / Ctrl+,|—\n工具|—|选择 S、裁剪 C、铅笔 P、刷子 B、橡皮擦 E、颜料桶 G、取色器 I、文字 T、形状 U、打码 M\n圆圈 / 笔的大小|—|[ / ]\n交换主色 / 辅色|—|X\n完成编辑|—|Ctrl+Enter\n关闭窗口|Ctrl+W；双击关闭可在设置里选|—\nEsc|关闭窗口（全屏时先退出全屏）|依次取消；都没有时退出编辑", "Action|Viewing|Editing\nPrevious / next|← → / PgUp PgDn / mouse side buttons; hold to keep going|—\nFirst / last|Home / End|—\nZoom|Wheel / Ctrl+= / Ctrl+- / + -|Same\nFit / 100%|Ctrl+0 / Ctrl+1, double-click|Ctrl+0 / Ctrl+1\nPan|Drag|Space + drag / middle-drag\nFull screen|F11|F11\nBorderless (Windows)|Ctrl+B|—\nPlay / pause animation|Space|—\nPrevious / next frame|, / .|—\nRotate|Ctrl+R / Ctrl+Shift+R|Same (changes pixels)\nEdit / redact|E / M|—\nCopy / cut / paste|Ctrl+C / — / Ctrl+V|Ctrl+C / Ctrl+X / Ctrl+V\nCopy file path|Ctrl+Shift+C|—\nSelect all / delete selection|—|Ctrl+A / Del\nCrop to selection / resize|—|Ctrl+Shift+X / Ctrl+W\nUndo / redo|—|Ctrl+Z / Ctrl+Y\nSave / save as|Ctrl+S / Ctrl+Shift+S|Ctrl+S / Ctrl+Shift+S\nDelete file|Del / Shift+Del|—\nRename / image info|F2 / I|—\nOpen / settings|Ctrl+O / Ctrl+,|—\nTools|—|Select S, Crop C, Pencil P, Brush B, Eraser E, Fill G, Picker I, Text T, Shapes U, Redact M\nCircle / brush size|—|[ / ]\nSwap colors|—|X\nFinish editing|—|Ctrl+Enter\nClose window|Ctrl+W; double-click can close it too (Settings)|—\nEsc|Close the window (leave full screen first)|Cancel step by step, then leave editing";
     close: "关闭", "Close";
     borderless: "无边框", "Borderless";
+    borderless_keep_size: "无边框时保留窗口大小", "Keep window size when borderless";
+    borderless_outline: "无边框时显示细边框", "Show outline when borderless";
     keys_drag_window_row: "移动窗口（Windows）|整图可见时拖动 / Shift + 拖动|—", "Move window (Windows)|Drag if image fits / Shift + drag|—";
     keys_drag_window_tip: "仅查看时可用，全屏时禁用。普通窗口最大化时须先还原；无边框窗口可直接拖出还原。Shift + 拖动可在图片超出窗口时强制移动窗口。", "Available while viewing, outside fullscreen. Restore a maximized normal window first; borderless windows can be dragged out of maximized mode. Shift + drag moves the window even when the image is larger than it.";
     always_on_top: "窗口置顶", "Always on top";

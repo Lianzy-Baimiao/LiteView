@@ -47,6 +47,7 @@ pub enum Background {
     Black,
     White,
     Checker,
+    Custom,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -158,6 +159,10 @@ pub struct WindowState {
     /// 无边框（只有 Windows；编辑时临时恢复标题栏）。旧设置文件没有这一项，按关
     #[serde(default)]
     pub borderless: bool,
+    #[serde(default)]
+    pub borderless_keep_size: bool,
+    #[serde(default)]
+    pub borderless_outline: bool,
     /// 窗口置顶
     #[serde(default)]
     pub always_on_top: bool,
@@ -174,7 +179,7 @@ fn yes() -> bool {
 
 impl Default for WindowState {
     fn default() -> Self {
-        Self { pos: None, size: None, maximized: false, borderless: false, always_on_top: false, toolbar_outside: true }
+        Self { pos: None, size: None, maximized: false, borderless: false, borderless_keep_size: false, borderless_outline: false, always_on_top: false, toolbar_outside: true }
     }
 }
 
@@ -193,6 +198,8 @@ pub struct Settings {
     /// 放大超过这个比例（%）改用最近邻，看清每个像素
     pub nearest_above: u32,
     pub background: Background,
+    pub background_rgb: [u8; 3],
+    pub background_opacity: Option<u8>,
     pub double_click: DoubleClick,
     pub preload: u32,
     pub cache_mb: u32,
@@ -276,6 +283,8 @@ impl Default for Settings {
             smooth_zoom: true,
             nearest_above: 400,
             background: Background::Theme,
+            background_rgb: [128; 3],
+            background_opacity: None,
             double_click: DoubleClick::ToggleFit,
             preload: 1,
             cache_mb: 512,
@@ -368,6 +377,7 @@ impl Settings {
         if user.get("sort_explorer").is_none() {
             s.sort_explorer = s.sort == SortKey::Name && !s.sort_desc;
         }
+        s.background_opacity = s.background_opacity.map(|percent| percent.min(100));
         Ok((s, dropped))
     }
 
@@ -529,7 +539,7 @@ mod tests {
     fn tolerant_parse() {
         // 1.5.1 及以前的窗口设置没有无边框、置顶：照常读进来，按关
         let old: Settings = serde_json::from_str(r#"{"window": {"pos": [10.0, 20.0], "size": [800.0, 600.0], "maximized": true}}"#).unwrap();
-        assert_eq!(old.window, WindowState { pos: Some([10.0, 20.0]), size: Some([800.0, 600.0]), maximized: true, borderless: false, always_on_top: false, toolbar_outside: true });
+        assert_eq!(old.window, WindowState { pos: Some([10.0, 20.0]), size: Some([800.0, 600.0]), maximized: true, ..WindowState::default() });
         // 1.11.0 及以前「工具栏放不下时放到图片下面」默认关、存成 toolbar_outside：不再读，都按新的默认（开）；之后关掉的记得住
         let old: Settings = serde_json::from_str(r#"{"window": {"pos": null, "size": null, "maximized": false, "borderless": true, "toolbar_outside": false}}"#).unwrap();
         assert!(old.window.toolbar_outside);
@@ -546,6 +556,55 @@ mod tests {
     }
 
     #[test]
+    fn margin_opacity_preserves_auto_for_old_configs_and_remembers_explicit_endpoints() {
+        let (mut settings, dropped) = Settings::parse(r#"{"background":"Custom","background_rgb":[48,72,96]}"#).unwrap();
+        assert!(dropped.is_empty());
+        assert_eq!(settings.background_opacity, None);
+        for opacity in [Some(0), Some(50), Some(100), None] {
+            settings.background_opacity = opacity;
+            let (restored, dropped) = Settings::parse(&serde_json::to_string(&settings).unwrap()).unwrap();
+            assert!(dropped.is_empty());
+            assert_eq!((restored.background_opacity, restored.background_rgb), (opacity, [48, 72, 96]));
+        }
+        assert_eq!(Settings::parse(r#"{"background_opacity":120}"#).unwrap().0.background_opacity, Some(100));
+    }
+
+    #[test]
+    fn custom_background_rgb_survives_preset_changes_and_old_settings_keep_their_default() {
+        let (mut settings, dropped) = Settings::parse("{}").unwrap();
+        assert!(dropped.is_empty());
+        assert_eq!(settings.background, Background::Theme);
+        let default_rgb = settings.background_rgb;
+        let chosen = [46, 83, 112];
+        settings.background_rgb = chosen;
+        for mode in [Background::Custom, Background::White, Background::Custom] {
+            settings.background = mode;
+            let (restored, dropped) = Settings::parse(&serde_json::to_string(&settings).unwrap()).unwrap();
+            assert!(dropped.is_empty());
+            assert_eq!((restored.background, restored.background_rgb), (mode, chosen));
+            settings = restored;
+        }
+        let (restored, dropped) = Settings::parse(r#"{"background":"Custom","background_rgb":[12,300,45],"wrap_around":false}"#).unwrap();
+        assert_eq!(dropped, ["background_rgb"]);
+        assert_eq!((restored.background, restored.background_rgb), (Background::Custom, default_rgb));
+        assert!(!restored.wrap_around);
+    }
+
+    #[test]
+    fn borderless_size_and_outline_are_independent_and_opt_in() {
+        let (old, dropped) = Settings::parse(r#"{"window":{"borderless":true,"maximized":false,"size":[480,320]}}"#).unwrap();
+        assert!(dropped.is_empty());
+        assert!(!old.window.borderless_keep_size && !old.window.borderless_outline);
+        for (keep_size, outline) in [(true, false), (false, true), (true, true)] {
+            let window = WindowState { borderless_keep_size: keep_size, borderless_outline: outline, ..old.window };
+            let settings = Settings { window, ..old.clone() };
+            let (restored, dropped) = Settings::parse(&serde_json::to_string(&settings).unwrap()).unwrap();
+            assert!(dropped.is_empty());
+            assert_eq!(restored.window, window);
+        }
+    }
+
+    #[test]
     fn one_unrecognised_value_only_resets_that_value() {
         // 新版本写的值（旧版本不认识）、写错的类型、越界的数：各自回到默认，别的照用
         let text = r#"{
@@ -559,7 +618,7 @@ mod tests {
         assert!(!s.wrap_around);
         assert_eq!(s.double_click, d.double_click);
         assert_eq!(s.jpeg_quality, d.jpeg_quality);
-        assert_eq!(s.window, WindowState { pos: Some([10.0, 20.0]), size: None, maximized: true, borderless: true, always_on_top: false, toolbar_outside: true });
+        assert_eq!(s.window, WindowState { pos: Some([10.0, 20.0]), maximized: true, borderless: true, ..WindowState::default() });
         assert_eq!((s.print.printer.as_str(), s.print.orientation), ("PDF", d.print.orientation));
         dropped.sort();
         assert_eq!(dropped, ["double_click", "jpeg_quality", "print.orientation", "window.size"]);

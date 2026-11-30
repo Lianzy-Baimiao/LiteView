@@ -59,8 +59,6 @@ struct Running {
     dock: Option<Dock>,
     /// 小窗口建不起来：不再试
     dock_failed: bool,
-    /// 上一帧透出桌面（DWM 的圆角、细边框、阴影已经关了）
-    see_through: bool,
     /// 单独的设置窗口（开着设置时）
     settings_win: Option<SettingsWin>,
     /// 窗口为菜单、对话框临时变大 / 变回去：上一帧不拉伸、按比例放好了，等这一轮消息处理完再改窗口（画刷的改动先生效）
@@ -142,7 +140,7 @@ impl Dock {
         let float = painter.composited();
         if float {
             // 圆角、边线自己画，系统的那圈不要
-            crate::platform::windows::set_see_through(h.0 as isize, true);
+            crate::platform::windows::WindowFrame::Transparent.apply(h.0 as isize);
         }
         let ctx = egui::Context::default();
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -392,7 +390,7 @@ fn create_window(ctx: &egui::Context, event_loop: &ActiveEventLoop, builder: &Vi
 fn sync_shadow(r: &Running) {
     if r.painter.composited() {
         use winit::platform::windows::WindowExtWindows;
-        r.window.set_undecorated_shadow(!r.window.is_decorated() && r.window.fullscreen().is_none() && !r.see_through);
+        r.window.set_undecorated_shadow(!r.window.is_decorated() && r.window.fullscreen().is_none() && !r.app.see_through);
     }
 }
 
@@ -502,7 +500,6 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             driver,
             dock: None,
             dock_failed: false,
-            see_through: false,
             settings_win: None,
             held: Held::None,
         });
@@ -551,12 +548,6 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             let delta = std::mem::take(&mut r.pending);
             // 透出桌面时清成全透明（画布没画背景）；DWM 的圆角、细边框跟着换
             let see_through = r.app.see_through && r.painter.composited();
-            if see_through != r.see_through {
-                r.see_through = see_through;
-                if let Some(h) = hwnd {
-                    crate::platform::windows::set_see_through(h, see_through);
-                }
-            }
             sync_shadow(r);
             let clear = if see_through { [0.0; 4] } else { r.app.background() };
             let image = r.painter.paint(clear, out.pixels_per_point, &prims, &delta, !shots.is_empty()).map_err(|e| e.0)?;

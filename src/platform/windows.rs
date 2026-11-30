@@ -216,16 +216,27 @@ pub fn style_dock(hwnd: isize) {
     }
 }
 
-/// 透出桌面时（`d3d11::Painter::new_composited` 的窗口清成透明）不要 Win11 的圆角和细边框，窗口看起来就是图片的形状；
-/// 关掉时换回系统默认。Win10 没有这两项，忽略
-pub fn set_see_through(hwnd: isize, on: bool) {
-    use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND};
-    let h = HWND(hwnd as *mut core::ffi::c_void);
-    let corner = if on { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
-    let border = if on { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
-    unsafe {
-        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corner).cast(), 4);
-        let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&raw const border).cast(), 4);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowFrame {
+    System,
+    Borderless(Option<[u8; 3]>),
+    Transparent,
+}
+
+impl WindowFrame {
+    pub(crate) fn apply(self, hwnd: isize) -> bool {
+        use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND};
+        let handle = HWND(hwnd as *mut core::ffi::c_void);
+        let corner = if self == Self::Transparent { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
+        let border = match self {
+            Self::System => DWMWA_COLOR_DEFAULT,
+            Self::Borderless(Some([red, green, blue])) => u32::from_le_bytes([red, green, blue, 0]),
+            Self::Borderless(None) | Self::Transparent => DWMWA_COLOR_NONE,
+        };
+        unsafe {
+            let _ = DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const corner).cast(), 4);
+            DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, (&raw const border).cast(), 4).is_ok()
+        }
     }
 }
 

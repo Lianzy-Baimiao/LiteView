@@ -913,7 +913,7 @@ mod tests {
             let mut back = Painter::new(back_hwnd, driver, [(s + 40) as u32; 2]).unwrap();
             let mut front = Painter::new_composited(front_hwnd, driver, [s as u32; 2]).unwrap();
             assert!(front.composited(), "{driver:?}: system composition unavailable");
-            crate::platform::windows::set_see_through(front_hwnd.0 as isize, true);
+            crate::platform::windows::WindowFrame::Transparent.apply(front_hwnd.0 as isize);
             let gray = [0.5, 0.5, 0.5, 1.0];
             for (step, clear, color) in [(1, [0.0; 4], Color32::GREEN), (2, [0.0; 4], Color32::BLUE), (3, gray, Color32::YELLOW), (4, [0.0; 4], Color32::RED)] {
                 back.paint([1.0, 0.0, 1.0, 1.0], 1.0, &[], &TexturesDelta::default(), false).unwrap();
@@ -964,7 +964,7 @@ mod tests {
             let mut back = Painter::new(back_hwnd, driver, [(s + 40) as u32; 2]).unwrap();
             let mut front = Painter::new_composited(front_hwnd, driver, [s as u32; 2]).unwrap();
             assert!(front.composited(), "{driver:?}: system composition unavailable");
-            crate::platform::windows::set_see_through(front_hwnd.0 as isize, true);
+            crate::platform::windows::WindowFrame::Transparent.apply(front_hwnd.0 as isize);
             let at_point = |px: i32, py: i32| unsafe { WindowFromPoint(POINT { x: px, y: py }) };
             // 方块占中间一半（30..90）。三个点：左半的方块里、右半的方块里、左上角（方块外，透明）
             let (left, right, corner) = ((x + 45, y + 60), (x + 75, y + 60), (x + 5, y + 5));

@@ -72,6 +72,11 @@ impl App {
         let has_file = self.cur.as_ref().is_some_and(|c| !c.clipboard);
         let c = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let item = |ui: &mut egui::Ui, text: &str, sc: String, on: bool| ui.add_enabled(on, egui::Button::new(text).shortcut_text(sc)).clicked();
+        if item(ui, t.open_file, format!("{c}O"), true) {
+            ui.close();
+            self.open_dialog(ui.ctx());
+        }
+        ui.separator();
         // 动图只看，不能编辑、打码
         let editable = has_img && !self.is_animated();
         let edit = ui.add_enabled(editable, egui::Button::new(t.edit).shortcut_text("E"));
@@ -158,6 +163,12 @@ impl App {
                 if ui.checkbox(&mut on, format!("{}    Ctrl+B", t.borderless)).clicked() {
                     ui.close();
                     self.toggle_borderless();
+                }
+                if ui.checkbox(&mut self.settings.window.borderless_keep_size, t.borderless_keep_size).changed() {
+                    ui.close();
+                }
+                if ui.checkbox(&mut self.settings.window.borderless_outline, t.borderless_outline).changed() {
+                    ui.close();
                 }
                 if ui.checkbox(&mut self.settings.window.toolbar_outside, t.toolbar_outside).on_hover_text(t.toolbar_outside_tip).clicked() {
                     ui.close();

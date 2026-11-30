@@ -19,12 +19,22 @@ pub(crate) enum Page {
     About,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColorTarget {
+    Background,
+    Accent,
+}
+
 /// 一行：左边说明，右边控件
 fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    row_with_label_width(ui, label, 170.0, add);
+}
+
+fn row_with_label_width(ui: &mut Ui, label: &str, label_width: f32, add: impl FnOnce(&mut Ui)) {
     let p = theme::palette(ui.ctx());
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(170.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_width(170.0);
+        ui.allocate_ui_with_layout(egui::vec2(label_width, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(label_width);
             ui.label(RichText::new(label).color(p.text));
         });
         add(ui);
@@ -77,6 +87,86 @@ fn number(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<f32>) {
     ui.label(RichText::new(value.to_string()).size(13.0));
 }
 
+fn color_swatch(ui: &mut Ui, rgb: [u8; 3], label: &str) -> egui::Response {
+    let [red, green, blue] = rgb;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(40.0, 26.0), egui::Sense::click());
+    let palette = theme::palette(ui.ctx());
+    ui.painter().rect_filled(rect, 4.0, egui::Color32::from_rgb(red, green, blue));
+    ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0, if response.hovered() || response.has_focus() { palette.accent } else { palette.divider }), egui::StrokeKind::Inside);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, ui.is_enabled(), label));
+    response.on_hover_text(label)
+}
+
+fn background_rows(ui: &mut Ui, settings: &mut Settings, automatic: u8, capability: super::frameless::SeeThrough) -> bool {
+    let text = tr();
+    let mut pick = false;
+    let visible = ui.available_rect_before_wrap().intersect(ui.clip_rect()).width().max(1.0);
+    let label_width = if visible < 420.0 { 112.0 } else { 170.0 };
+    let choices = [(Background::Theme, text.s_bg_theme), (Background::Black, text.s_bg_black), (Background::White, text.s_bg_white),
+        (Background::Checker, text.s_bg_checker), (Background::Custom, text.s_bg_custom)];
+    row_with_label_width(ui, text.s_background, label_width, |ui| {
+        if visible - label_width - ui.spacing().item_spacing.x >= 360.0 {
+            choose(ui, &mut settings.background, &choices);
+        } else {
+            let selected = choices.iter().find(|(mode, _)| *mode == settings.background).map_or(text.s_bg_theme, |(_, label)| *label);
+            egui::ComboBox::from_id_salt("view-background").selected_text(selected).show_ui(ui, |ui| {
+                for (mode, label) in choices {
+                    ui.selectable_value(&mut settings.background, mode, label);
+                }
+            });
+        }
+    });
+    if settings.background == Background::Custom {
+        row_with_label_width(ui, text.custom_color, label_width, |ui| {
+            let swatch = color_swatch(ui, settings.background_rgb, text.custom_color);
+            let [red, green, blue] = settings.background_rgb;
+            let label = ui.monospace(format!("#{red:02X}{green:02X}{blue:02X}"));
+            pick = swatch.labelled_by(label.id).clicked();
+        });
+        if super::frameless::SUPPORTED {
+            row_with_label_width(ui, text.s_margin_opacity, label_width, |ui| {
+                let initial = settings.background_opacity.unwrap_or(automatic);
+                let mut value = f32::from(initial);
+                let button_width = |label: &str, style: &egui::TextStyle| {
+                    let galley = ui.painter().layout_no_wrap(label.to_owned(), style.resolve(ui.style()), egui::Color32::WHITE);
+                    (galley.size().x + 2.0 * ui.spacing().button_padding.x).ceil().max(ui.spacing().interact_size.x)
+                };
+                let percent_width = button_width("100%", &ui.style().drag_value_text_style);
+                let auto_width = button_width(text.s_opacity_auto, &egui::TextStyle::Button);
+                let available = ui.available_rect_before_wrap().intersect(ui.clip_rect()).width();
+                let width = (available - percent_width - auto_width - 3.0 * ui.spacing().item_spacing.x).clamp(48.0, 180.0);
+                let slider = widgets::slider(ui, &mut value, 0.0..=100.0, width);
+                let mut percent = value as u8;
+                if slider.has_focus() {
+                    ui.input_mut(|input| {
+                        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) { percent = percent.saturating_sub(1); }
+                        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) { percent = percent.saturating_add(1).min(100); }
+                    });
+                }
+                slider.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(percent), text.s_margin_opacity));
+                let number = ui.add_sized([percent_width, ui.spacing().interact_size.y], egui::DragValue::new(&mut percent).range(0..=100).suffix("%"));
+                if percent != initial || slider.clicked() || number.changed() {
+                    settings.background_opacity = Some(percent);
+                }
+                if ui.add_enabled(settings.background_opacity.is_some(), egui::Button::new(text.s_opacity_auto)).on_hover_text(text.s_opacity_auto_tip).clicked() {
+                    settings.background_opacity = None;
+                }
+            });
+            let hint = match capability {
+                super::frameless::SeeThrough::Restart if settings.background_opacity.is_some_and(|percent| percent < 100) => text.s_opacity_restart,
+                super::frameless::SeeThrough::No => text.s_opacity_unavailable,
+                _ => text.s_opacity_hint,
+            };
+            ui.scope(|ui| {
+                ui.set_width(visible);
+                ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(theme::palette(ui.ctx()).text_weak)).wrap());
+            });
+            ui.add_space(6.0);
+        }
+    }
+    pick
+}
+
 /// 快捷键表的各行（Windows 的拖窗和打印说明分别插在全屏、打开 / 设置前面）
 fn keys_lines(t: &crate::i18n::Strings) -> Vec<&'static str> {
     let lines: Vec<&'static str> = t.keys_table.lines().collect();
@@ -115,13 +205,14 @@ impl App {
         }
         let Some(mut page) = self.settings_page else { return };
         let before = self.settings.clone();
+        let picking = self.settings_color.is_some();
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(0)).corner_radius(egui::CornerRadius::same(8));
         // 窗口小时设置窗口跟着缩小（右边内容可滚动）
         let screen = ctx.content_rect().size();
         let (w, h) = ((screen.x - 24.0).clamp(480.0, 780.0), (screen.y - 24.0).clamp(300.0, 460.0));
         let modal = self.modal(egui::Id::new("settings"), ctx).frame(frame).show(ctx, |ui| self.settings_body(ui, &mut page, w, h));
         self.settings_page = Some(page);
-        if modal.should_close() && !ctx.any_popup_open() {
+        if !picking && self.settings_color.is_none() && modal.should_close() && !ctx.any_popup_open() {
             self.close_settings();
         }
         if self.settings != before {
@@ -134,6 +225,7 @@ impl App {
     pub(crate) fn settings_window_ui(&mut self, win: &egui::Context) -> bool {
         let Some(mut page) = self.settings_page else { return true };
         let before = self.settings.clone();
+        let picking = self.settings_color.is_some();
         let size = win.content_rect().size();
         egui::Area::new(egui::Id::new("settings-window")).fixed_pos(egui::Pos2::ZERO).show(win, |ui| self.settings_body(ui, &mut page, size.x, size.y));
         self.settings_page = Some(page);
@@ -143,17 +235,61 @@ impl App {
             self.apply_settings(&main, &before);
             main.request_repaint();
         }
-        win.input(|i| i.key_pressed(egui::Key::Escape)) && !win.any_popup_open() && !win.egui_wants_keyboard_input()
+        !picking && self.settings_color.is_none() && win.input(|i| i.key_pressed(egui::Key::Escape)) && !win.any_popup_open() && !win.egui_wants_keyboard_input()
     }
 
     /// 关掉设置：存一次
     pub(crate) fn close_settings(&mut self) {
+        self.settings_color = None;
         self.settings_page = None;
         self.save_settings();
     }
 
     /// 左边分类、右边内容（可滚动），w × h 点
     fn settings_body(&mut self, ui: &mut Ui, page: &mut Page, w: f32, h: f32) {
+        ui.scope(|ui| {
+            if self.settings_color.is_some() {
+                ui.disable();
+            }
+            self.settings_columns(ui, page, w, h);
+        });
+        self.settings_color_dialog(ui.ctx());
+    }
+
+    fn settings_color_dialog(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.settings_color else { return };
+        let text = tr();
+        let (title, rgb) = match target {
+            ColorTarget::Background => (text.custom_color, &mut self.settings.background_rgb),
+            ColorTarget::Accent => {
+                let Some(accent) = self.settings.accent.as_mut() else { self.settings_color = None; return };
+                (text.s_accent, accent)
+            }
+        };
+        let side = (ctx.content_rect().height() - 232.0).clamp(72.0, 240.0);
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(12));
+        let modal = egui::Modal::new(egui::Id::new("settings-color-picker")).frame(frame).backdrop_color(egui::Color32::from_black_alpha(40)).show(ctx, |ui| {
+            ui.set_width(side.max(240.0));
+            ui.spacing_mut().slider_width = side;
+            ui.label(RichText::new(title).size(16.0));
+            let [red, green, blue] = *rgb;
+            let mut color = egui::Color32::from_rgb(red, green, blue);
+            if egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque) {
+                *rgb = [color.r(), color.g(), color.b()];
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                let [red, green, blue] = *rgb;
+                ui.monospace(format!("#{red:02X}{green:02X}{blue:02X}"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::accent_button(ui, text.done, false).clicked()).inner
+            }).inner
+        });
+        if modal.inner || modal.should_close() {
+            self.settings_color = None;
+        }
+    }
+
+    fn settings_columns(&mut self, ui: &mut Ui, page: &mut Page, w: f32, h: f32) {
         let p = theme::palette(ui.ctx());
         let (nav, inner) = (if w < 620.0 { 120.0 } else { 150.0 }, h - 20.0);
         ui.set_width(w);
@@ -192,6 +328,7 @@ impl App {
     fn settings_page_ui(&mut self, ui: &mut Ui, page: Page) {
         let t = tr();
         let mut toast = None;
+        let automatic = if self.see_through_avail == super::frameless::SeeThrough::Yes && self.floating_frameless(&self.ctx) && self.shown.is_some_and(|shown| shown.translucent) { 0 } else { 100 };
         let s = &mut self.settings;
         ui.label(RichText::new(match page {
             Page::General => t.s_general,
@@ -213,11 +350,8 @@ impl App {
                     if custom != s.accent.is_some() {
                         s.accent = custom.then(|| crate::platform::system_accent().unwrap_or([0x0A, 0x6C, 0xFF]));
                     }
-                    if let Some(a) = &mut s.accent {
-                        let mut c = egui::Color32::from_rgb(a[0], a[1], a[2]);
-                        if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
-                            *a = [c.r(), c.g(), c.b()];
-                        }
+                    if let Some(accent) = s.accent && color_swatch(ui, accent, t.s_accent).clicked() {
+                        self.settings_color = Some(ColorTarget::Accent);
                     }
                 });
                 row(ui, t.s_frame_cap, |ui| {
@@ -238,9 +372,9 @@ impl App {
                 row(ui, t.s_double, |ui| {
                     choose(ui, &mut s.double_click, &[(DoubleClick::ToggleFit, t.s_double_fit), (DoubleClick::Fullscreen, t.s_double_full), (DoubleClick::Close, t.s_double_close)])
                 });
-                row(ui, t.s_background, |ui| {
-                    choose(ui, &mut s.background, &[(Background::Theme, t.s_bg_theme), (Background::Black, t.s_bg_black), (Background::White, t.s_bg_white), (Background::Checker, t.s_bg_checker)])
-                });
+                if background_rows(ui, s, automatic, self.see_through_avail) {
+                    self.settings_color = Some(ColorTarget::Background);
+                }
                 sort_rows(ui, s);
                 row(ui, t.s_preload, |ui| number(ui, &mut s.preload, 0.0..=3.0));
                 row(ui, t.s_cache, |ui| number(ui, &mut s.cache_mb, 128.0..=4096.0));
@@ -382,6 +516,138 @@ impl App {
             if self.settings.single_instance {
                 self.serve_others(ctx, true);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Pos2, RawInput, Rect, accesskit::Role, pos2, vec2};
+
+    fn settings_drag(open_picker: bool) -> (Option<f32>, Option<f32>) {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let settings = Settings { background: Background::Custom, ask_default_app: false, single_instance: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let mut page = Page::View;
+        let mut time = 0.0;
+        let mut frame = |events| {
+            time += 0.05;
+            let size = vec2(780.0, 360.0);
+            let input = RawInput { events, time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            ctx.run_ui(input, |ui| app.settings_body(ui, &mut page, size.x, size.y))
+        };
+        let button = |pos, pressed| Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+        let label_y = |out: &egui::FullOutput| out.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == tr().s_background => Some(text.pos.y),
+            _ => None,
+        });
+        for _ in 0..5 { frame(vec![]); }
+        let before = frame(vec![]);
+        let bounds = |role| before.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .filter(|(_, node)| node.role() == role).filter_map(|(_, node)| node.bounds())
+            .find(|rect| role != Role::ScrollBar || rect.y1 - rect.y0 > rect.x1 - rect.x0).unwrap();
+        let swatch = bounds(Role::ColorWell);
+        let bar = bounds(Role::ScrollBar);
+        if open_picker {
+            let center = pos2(((swatch.x0 + swatch.x1) / 2.0) as f32, ((swatch.y0 + swatch.y1) / 2.0) as f32);
+            frame(vec![Event::PointerMoved(center), button(center, true)]);
+            frame(vec![button(center, false)]);
+            frame(vec![]);
+        }
+        let start = pos2(((bar.x0 + bar.x1) / 2.0) as f32, bar.y0 as f32 + 25.0);
+        let end = start + vec2(0.0, 85.0);
+        frame(vec![Event::PointerMoved(start)]);
+        frame(vec![button(start, true)]);
+        frame(vec![Event::PointerMoved(end)]);
+        frame(vec![button(end, false)]);
+        (label_y(&before), label_y(&frame(vec![])))
+    }
+
+    #[test]
+    fn dragging_the_settings_scrollbar_only_moves_the_page_without_the_color_picker() {
+        let (before, after) = settings_drag(false);
+        assert!(before.is_some());
+        assert_ne!(before, after, "the control drag must really scroll");
+        let (before, after) = settings_drag(true);
+        assert_eq!(before, after, "dragging the scrollbar behind the picker moved the page");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn opacity_track_and_auto_button_fit_and_accept_clicks_in_a_narrow_window() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        let settings = Settings { background: Background::Custom, ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(520.0, 360.0));
+        let frame = |app: &mut App, events| {
+            ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.settings_body(ui, &mut Page::View, screen.width(), screen.height()))
+        };
+        for _ in 0..4 { frame(&mut app, vec![]); }
+        let before = frame(&mut app, vec![]);
+        let bounds = |role, label| before.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .find(|(_, node)| node.role() == role && node.label() == Some(label)).and_then(|(_, node)| node.bounds()).unwrap();
+        let click = |app: &mut App, rect: egui::accesskit::Rect, fraction| {
+            assert!(rect.x0 >= 0.0 && rect.x1 <= f64::from(screen.right() - 12.0) && rect.y1 <= f64::from(screen.bottom()), "{rect:?}");
+            let pos = pos2((rect.x0 + (rect.x1 - rect.x0) * fraction) as f32, ((rect.y0 + rect.y1) * 0.5) as f32);
+            let button = |pressed| Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+            frame(app, vec![Event::PointerMoved(pos), button(true), button(false)]);
+        };
+        let slider = bounds(Role::Slider, tr().s_margin_opacity);
+        click(&mut app, slider, 0.5);
+        assert!(matches!(app.settings.background_opacity, Some(49..=51)));
+        click(&mut app, slider, 0.02);
+        assert_eq!(app.settings.background_opacity, Some(0));
+        click(&mut app, slider, 0.98);
+        assert_eq!(app.settings.background_opacity, Some(100));
+        click(&mut app, bounds(Role::Button, tr().s_opacity_auto), 0.5);
+        assert_eq!(app.settings.background_opacity, None);
+    }
+
+    #[test]
+    fn color_picker_fits_small_settings_windows_and_does_not_stretch_in_large_ones() {
+        for size in [vec2(480.0, 300.0), vec2(520.0, 360.0), vec2(780.0, 500.0)] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let settings = Settings { background: Background::Custom, ask_default_app: false, ..Default::default() };
+            let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+            app.settings_color = Some(ColorTarget::Background);
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            for _ in 0..4 {
+                let _ = ctx.run_ui(RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.settings_body(ui, &mut Page::View, size.x, size.y));
+            }
+            let picker = ctx.memory(|memory| memory.area_rect(egui::Id::new("settings-color-picker"))).unwrap();
+            assert!(screen.expand(1.0).contains_rect(picker) && picker.width() < 320.0, "screen {screen:?}, picker {picker:?}");
+        }
+    }
+
+    #[test]
+    fn escape_dismisses_only_the_color_picker() {
+        for embedded in [true, false] {
+            let ctx = egui::Context::default();
+            let settings = Settings { background: Background::Custom, ask_default_app: false, ..Default::default() };
+            let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+            app.settings_window_failed = embedded;
+            app.open_settings(Some(Page::View));
+            app.settings_color = Some(ColorTarget::Background);
+            let render = |app: &mut App, events| {
+                let input = RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 460.0))), ..Default::default() };
+                let _ = ctx.run_ui(input, |ui| {
+                    #[cfg(windows)]
+                    if !embedded {
+                        assert!(!app.settings_window_ui(ui.ctx()));
+                        return;
+                    }
+                    app.settings_ui(ui.ctx());
+                });
+            };
+            for _ in 0..3 { render(&mut app, vec![]); }
+            render(&mut app, vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+            assert!(app.settings_color.is_none());
+            assert_eq!(app.settings_page, Some(Page::View));
         }
     }
 }

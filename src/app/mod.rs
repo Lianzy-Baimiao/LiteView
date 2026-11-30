@@ -159,6 +159,8 @@ pub struct App {
     window_op: bool,
     /// 这一帧图片透明的地方透出桌面（无边框看有透明像素的图）：画布不画背景，窗口循环清成透明色
     pub(crate) see_through: bool,
+    #[cfg(windows)]
+    native_frame: Option<(crate::platform::windows::WindowFrame, bool)>,
     /// 窗口能不能透出桌面（窗口循环建画法时填）
     pub(crate) see_through_avail: frameless::SeeThrough,
     /// 「重新打开后才透出桌面」提示过了
@@ -204,6 +206,7 @@ pub struct App {
     pub(crate) notice: Option<(String, Instant)>,
     /// 设置窗口开着时是哪一页
     pub(crate) settings_page: Option<settings_ui::Page>,
+    settings_color: Option<settings_ui::ColorTarget>,
     pub(crate) info_open: bool,
     pub(crate) info: Option<info::InfoCache>,
     pub(crate) show_gps: bool,
@@ -399,13 +402,14 @@ fn run_eframe(mut parts: Option<(Settings, Loader, crate::cli::Args)>, guard: &m
 
 fn viewport(settings: &Settings) -> egui::ViewportBuilder {
     let w = settings.window;
+    let decorated = !(frameless::SUPPORTED && w.borderless);
     let mut vp = egui::ViewportBuilder::default()
         .with_title(crate::i18n::tr().app_name)
         .with_inner_size(w.size.unwrap_or([1100.0, 720.0]))
-        .with_min_inner_size([520.0, 360.0])
+        .with_min_inner_size(frameless::min_inner_size(decorated))
         .with_drag_and_drop(true)
         .with_maximized(w.maximized)
-        .with_decorations(!(frameless::SUPPORTED && w.borderless))
+        .with_decorations(decorated)
         .with_window_level(if w.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal })
         .with_icon(app_icon());
     if let Some(pos) = w.pos {
@@ -498,6 +502,8 @@ impl App {
             titlebar_shown: false,
             window_op: false,
             see_through: false,
+            #[cfg(windows)]
+            native_frame: None,
             see_through_avail: Default::default(),
             see_through_hint: false,
             grown: None,
@@ -520,6 +526,7 @@ impl App {
             flip: Default::default(),
             notice: None,
             settings_page: None,
+            settings_color: None,
             info_open: false,
             info: None,
             show_gps: false,
@@ -697,7 +704,7 @@ impl App {
         {
             let (maximized, full, monitor) =
                 ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false), i.viewport().monitor_size));
-            // 无边框时窗口本来就包着图片
+            // 无边框时由它自己的窗口大小选项决定，不用普通窗口的「窗口适应图片大小」
             if !maximized && !full && !self.frameless() {
                 let size = self.view.shown_size(s.width, s.height) / ctx.pixels_per_point();
                 let max = monitor.map_or(egui::vec2(1600.0, 1000.0), |m| m * 0.9);
@@ -710,7 +717,7 @@ impl App {
             self.fullscreen = vp.fullscreen.unwrap_or(false);
             let maximized = vp.maximized.unwrap_or(false);
             self.settings.window.maximized = maximized;
-            if !maximized && !self.fullscreen {
+            if !maximized && !self.fullscreen && self.grown.is_none() {
                 if let Some(r) = vp.outer_rect {
                     self.settings.window.pos = Some([r.min.x, r.min.y]);
                 }
@@ -866,7 +873,10 @@ impl App {
         }
         // 这一帧的菜单、对话框都定下来了：小窗口放不下时变大，用完变回去
         #[cfg(windows)]
-        self.update_grow(&ctx);
+        {
+            self.update_grow(&ctx);
+            self.window_outline(ui);
+        }
         self.script.after_frame(&ctx, self.first_paint_logged, load_state);
         self.pacer.pace(self.settings.frame_cap, || refresh_hz(hwnd));
     }
@@ -880,7 +890,8 @@ impl App {
     /// 清屏颜色（gamma 空间）
     pub(crate) fn background(&self) -> [f32; 4] {
         let p = if self.titlebar_dark == Some(true) { &theme::DARK } else { &theme::LIGHT };
-        p.canvas.to_normalized_gamma_f32()
+        let color = if self.editor.is_some() { p.canvas } else { self.viewer_background(p.canvas) };
+        color.to_normalized_gamma_f32()
     }
 }
 

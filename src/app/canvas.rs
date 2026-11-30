@@ -19,7 +19,33 @@ const STORE_HEIF: &str = "ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG";
 const STORE_AV1: &str = "ms-windows-store://pdp/?ProductId=9MVZQVXJBQ9V";
 const STORE_VP9: &str = "ms-windows-store://pdp/?ProductId=9N4D0MSMP0PT";
 
+fn paint_margins(painter: &egui::Painter, canvas: Rect, image: Rect, color: Color32) {
+    let visible = image.intersect(canvas);
+    if !visible.is_positive() {
+        painter.rect_filled(canvas, 0.0, color);
+        return;
+    }
+    let band = canvas.with_min_y(visible.top()).with_max_y(visible.bottom());
+    for margin in [canvas.with_max_y(visible.top()), canvas.with_min_y(visible.bottom()), band.with_max_x(visible.left()), band.with_min_x(visible.right())] {
+        if margin.is_positive() {
+            painter.with_clip_rect(margin).rect_filled(canvas, 0.0, color);
+        }
+    }
+}
+
 impl App {
+    pub(super) fn viewer_background(&self, theme_canvas: Color32) -> Color32 {
+        match self.settings.background {
+            Background::Theme | Background::Checker => theme_canvas,
+            Background::Black => Color32::BLACK,
+            Background::White => Color32::WHITE,
+            Background::Custom => {
+                let [red, green, blue] = self.settings.background_rgb;
+                Color32::from_rgb(red, green, blue)
+            }
+        }
+    }
+
     /// 预读的缩略图按新打开时的显示方式缩小（画布 = 查看时的整个窗口），切过去时就是要显示的样子。
     /// 在收取解码结果之前调用，第一帧就排上的预读也知道窗口大小
     pub(crate) fn update_target(&mut self, ui: &egui::Ui) {
@@ -34,26 +60,39 @@ impl App {
         // 窗口为了菜单、对话框、图片信息变大着：画布只占图片那块（在屏幕上没动），其余透明
         let full = ui.max_rect();
         let rect = self.grown_box.unwrap_or(full);
-        let bg = match self.settings.background {
-            Background::Black => Color32::BLACK,
-            Background::White => Color32::WHITE,
-            _ => p.canvas,
-        };
-        // 无边框看有透明像素的图：不画背景和棋盘格，透明的地方透出桌面（窗口循环清成透明色）
-        let wanted = self.see_through_wanted(&ctx);
+        let image = self.shown.map(|shown| {
+            let size = self.view.shown_size(shown.width, shown.height);
+            (shown, self.update_view(&ctx, rect, size, self.settings.fit_mode))
+        });
+        if image.is_none() {
+            self.canvas = rect;
+        }
+        let floating_image = image.is_some() && self.floating_frameless(&ctx) && !self.modal_open();
+        let image_wanted = floating_image && self.shown.is_some_and(|shown| shown.translucent);
+        let opacity = self.settings.background_opacity.filter(|_| floating_image && self.settings.background == Background::Custom);
+        let margin_wanted = opacity.is_some_and(|percent| percent < 100) && image.is_some_and(|(_, bounds)| !bounds.contains_rect(rect));
         let can = self.see_through_avail == SeeThrough::Yes;
         // 变大着的窗口图片那块以外都透明（不能透明的窗口照旧整个铺背景）
         let outside_clear = self.grown.is_some() && can;
-        self.see_through = can && (wanted || self.grown.is_some());
-        let image_clear = wanted && can;
+        self.see_through = can && (image_wanted || margin_wanted || self.grown.is_some());
+        let image_clear = image_wanted && can;
         // 等别的提示（Ctrl+B 的「无边框」说明）显示完再提示
-        if wanted && self.see_through_avail == SeeThrough::Restart && !self.see_through_hint && self.toast.is_none() {
+        if (image_wanted || margin_wanted) && self.see_through_avail == SeeThrough::Restart && !self.see_through_hint && self.toast.is_none() {
             self.see_through_hint = true;
-            self.show_toast(tr().see_through_restart);
+            self.show_toast(if margin_wanted { tr().s_opacity_restart } else { tr().see_through_restart });
         }
-        if !image_clear {
+        let matte = opacity.filter(|_| can).map(|percent| {
+            let [red, green, blue] = self.settings.background_rgb;
+            let alpha = ((u16::from(percent.min(100)) * 255 + 50) / 100) as u8;
+            Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+        });
+        if image_clear {
+            if let (Some(color), Some((_, bounds))) = (matte.filter(|color| color.a() > 0), image) {
+                paint_margins(ui.painter(), rect, bounds, color);
+            }
+        } else {
             let fill = if outside_clear { rect } else { full };
-            ui.painter().rect_filled(fill, 0.0, bg);
+            ui.painter().rect_filled(fill, 0.0, matte.unwrap_or_else(|| self.viewer_background(p.canvas)));
             if self.settings.background == Background::Checker {
                 paint_checker(&ctx, ui.painter(), fill, p.checker);
             }
@@ -62,16 +101,12 @@ impl App {
         if self.grown_box.is_some() && ui.interact(full, ui.id().with("outside"), Sense::click()).clicked() {
             self.info_open = false;
         }
-        if let Some(s) = self.shown {
-            let size = self.view.shown_size(s.width, s.height);
-            let img_rect = self.update_view(&ctx, rect, size, self.settings.fit_mode);
+        if let Some((s, img_rect)) = image {
             let painter = ui.painter_at(rect);
             if s.has_alpha && self.settings.background != Background::Checker && !image_clear {
                 paint_checker(&ctx, &painter, img_rect, p.checker);
             }
             self.paint_image(&ctx, &painter, img_rect);
-        } else {
-            self.canvas = rect;
         }
         // 开着对话框：只压暗图片那块（egui 的对话框压暗整个窗口，变大着时那是一大块灰）
         if self.grown_box.is_some() && self.modal_open() {
@@ -116,7 +151,7 @@ impl App {
         // 不按系统给的窗口重新适应。不然 1:1 的图到 150% 的屏上还是 100%、窗口变小，回到 125% 的屏时
         // 按变小的窗口适应成 83%，来回一次窗口小一圈
         #[cfg(windows)]
-        if dpi_changed && !self.pending_reset && self.frameless() {
+        if dpi_changed && !self.pending_reset && self.follows_image() {
             let logical = self.dpi_zoom.filter(|d| (d.1 - self.view.zoom).abs() < 1e-5).map_or(self.view.zoom / old_ppp, |d| d.0);
             self.view.zoom = self.dpi_zoom_for(logical * ppp, size, ppp);
             self.dpi_zoom = Some((logical, self.view.zoom));
@@ -427,6 +462,48 @@ mod tests {
     }
 
     #[test]
+    fn custom_background_paints_the_margin_but_not_the_transparency_checker_or_desktop() {
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, background: Background::Custom, background_rgb: [46, 83, 112], ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        app.shown = Some(crate::app::Shown { width: 60, height: 40, has_alpha: true, translucent: true });
+        let color = Color32::from_rgb(46, 83, 112);
+        let paint = |app: &mut App| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(480.0, 360.0))), ..Default::default() };
+            let out = ctx.run_ui(raw, |ui| app.canvas_ui(ui));
+            let colors = theme::palette(&ctx).checker;
+            let checker_id = egui::Id::new(("checker", colors[0].to_array(), colors[1].to_array()));
+            let checker = ctx.data(|data| data.get_temp::<egui::TextureHandle>(checker_id)).map(|texture| texture.id());
+            let margin = out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect == app.canvas && rect.fill == color));
+            let checkered = out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Mesh(mesh) if Some(mesh.texture_id) == checker));
+            (margin, checkered)
+        };
+        assert_eq!(app.background(), color.to_normalized_gamma_f32());
+        assert_eq!(paint(&mut app), (true, true));
+        #[cfg(windows)]
+        {
+            app.settings.window.borderless = true;
+            app.see_through_avail = SeeThrough::Yes;
+            assert_eq!(paint(&mut app), (false, false));
+            assert!(app.see_through);
+        }
+    }
+
+    #[test]
+    fn fixed_borderless_refits_to_the_canvas_but_preserves_manual_zoom_across_dpi_changes() {
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        app.settings.window.borderless = true;
+        app.settings.window.borderless_keep_size = true;
+        app.hug_area = Some(vec2(2000.0, 1600.0));
+        app.pending_reset = true;
+        assert_eq!(frame(&mut app, &ctx, 1.0, None), 700.0 / 3000.0);
+        assert_eq!(frame(&mut app, &ctx, 1.0, Some(2.0)), 2.0);
+        assert_eq!(frame(&mut app, &ctx, 1.5, None), 2.0);
+    }
+
+    #[test]
     fn moving_to_a_screen_with_another_scale_refits_a_fitted_image() {
         let ctx = egui::Context::default();
         let settings = Settings { ask_default_app: false, ..Default::default() };
@@ -620,6 +697,107 @@ mod drag_tests {
         let input = c.input.clone();
         let _ = c.ctx.run_ui(input, |ui| c.app.canvas_ui(ui));
         c.app.see_through
+    }
+
+    fn painted_outline(canvas: &mut Canvas) -> Option<egui::Stroke> {
+        let out = canvas.ctx.run_ui(canvas.input.clone(), |ui| {
+            canvas.app.canvas_ui(ui);
+            canvas.app.window_outline(ui);
+        });
+        out.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.rect == canvas.app.canvas && rect.stroke.width > 0.0 && rect.stroke_kind == egui::StrokeKind::Inside => Some(rect.stroke),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn custom_margin_opacity_uses_composition_only_in_a_floating_viewer_and_excludes_transparent_image_pixels() {
+        let mut canvas = Canvas::new(300, 200, 1.0);
+        canvas.app.settings.window.borderless = true;
+        canvas.app.settings.background = Background::Custom;
+        canvas.app.settings.background_rgb = [46, 83, 112];
+        canvas.app.see_through_avail = SeeThrough::Yes;
+        let paint = |canvas: &mut Canvas| canvas.ctx.run_ui(canvas.input.clone(), |ui| canvas.app.canvas_ui(ui));
+        for (percent, alpha) in [(0, 0), (50, 128), (100, 255)] {
+            canvas.app.settings.background_opacity = Some(percent);
+            let out = paint(&mut canvas);
+            assert_eq!(canvas.app.see_through, percent < 100);
+            if alpha > 0 {
+                let color = Color32::from_rgba_unmultiplied(46, 83, 112, alpha);
+                assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect == canvas.app.canvas && rect.fill == color)));
+            }
+        }
+        canvas.app.settings.background_opacity = Some(50);
+        canvas.app.shown.as_mut().unwrap().translucent = true;
+        let out = paint(&mut canvas);
+        let area = canvas.app.canvas;
+        let image = canvas.app.view.image_rect(area, canvas.app.canvas_ppp, vec2(300.0, 200.0));
+        let matte = Color32::from_rgba_unmultiplied(46, 83, 112, 128);
+        let clips: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == matte => Some(shape.clip_rect.intersect(area)),
+            _ => None,
+        }).collect();
+        assert!(canvas.app.see_through && clips.len() == 4);
+        assert!(clips.iter().all(|clip| !clip.intersect(image).is_positive()));
+        assert!((clips.iter().map(Rect::area).sum::<f32>() + image.area() - area.area()).abs() < 1.0);
+        canvas.app.fullscreen = true;
+        assert!(!see_through_after_frame(&mut canvas));
+        canvas.app.fullscreen = false;
+        canvas.app.see_through_avail = SeeThrough::No;
+        assert!(!see_through_after_frame(&mut canvas));
+    }
+
+    #[test]
+    fn outline_is_one_physical_pixel_inside_the_visible_borderless_canvas() {
+        let mut canvas = Canvas::new(300, 200, 1.0);
+        canvas.input.viewports.get_mut(&ViewportId::ROOT).unwrap().native_pixels_per_point = Some(2.0);
+        let divider = egui::Stroke::new(0.5, theme::palette(&canvas.ctx).divider);
+        canvas.app.settings.window.borderless = true;
+        assert_eq!(painted_outline(&mut canvas), None);
+        canvas.app.settings.window.borderless_outline = true;
+        assert_eq!(painted_outline(&mut canvas), Some(divider));
+        canvas.app.settings.window.borderless_keep_size = true;
+        canvas.app.grown_box = Some(Rect::from_min_size(pos2(40.0, 60.0), vec2(300.0, 200.0)));
+        assert_eq!(painted_outline(&mut canvas), Some(divider));
+        canvas.app.grown_box = None;
+        canvas.app.fullscreen = true;
+        assert_eq!(painted_outline(&mut canvas), None);
+        canvas.app.fullscreen = false;
+        canvas.input.viewports.get_mut(&ViewportId::ROOT).unwrap().maximized = Some(true);
+        assert_eq!(painted_outline(&mut canvas), None);
+        canvas.input.viewports.get_mut(&ViewportId::ROOT).unwrap().maximized = Some(false);
+        canvas.app.settings.window.borderless = false;
+        assert_eq!(painted_outline(&mut canvas), None);
+    }
+
+    #[test]
+    fn the_canvas_never_adds_an_outline_on_top_of_the_native_one() {
+        use crate::platform::windows::WindowFrame;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW};
+        use windows::core::{PCWSTR, w};
+        let mut canvas = Canvas::new(300, 200, 1.0);
+        let window = unsafe { CreateWindowExW(Default::default(), w!("STATIC"), PCWSTR::null(), WS_OVERLAPPEDWINDOW, 10, 10, 400, 300, None, None, None, None) }.unwrap();
+        canvas.app.hwnd = Some(window.0 as isize);
+        canvas.app.settings.window.borderless = true;
+        canvas.app.settings.window.borderless_outline = true;
+        let color = theme::palette(&canvas.ctx).divider;
+        let divider = egui::Stroke::new(1.0, color);
+        let painted = painted_outline(&mut canvas);
+        let (frame, applied) = canvas.app.native_frame.unwrap();
+        assert_eq!(frame, WindowFrame::Borderless(Some([color.r(), color.g(), color.b()])));
+        assert_eq!(painted, (!applied).then_some(divider));
+        canvas.app.see_through_avail = SeeThrough::Yes;
+        canvas.app.shown.as_mut().unwrap().translucent = true;
+        assert_eq!(painted_outline(&mut canvas), Some(divider));
+        assert_eq!(canvas.app.native_frame.unwrap().0, WindowFrame::Transparent);
+        canvas.app.shown.as_mut().unwrap().translucent = false;
+        canvas.app.settings.window.borderless_outline = false;
+        assert_eq!(painted_outline(&mut canvas), None);
+        assert_eq!(canvas.app.native_frame.unwrap().0, WindowFrame::Borderless(None));
+        canvas.app.settings.window.borderless = false;
+        assert_eq!(painted_outline(&mut canvas), None);
+        assert_eq!(canvas.app.native_frame.unwrap().0, WindowFrame::System);
+        unsafe { DestroyWindow(window) }.unwrap();
     }
 
     #[test]

@@ -26,6 +26,10 @@ const NORMAL_MIN: egui::Vec2 = egui::vec2(520.0, 360.0);
 #[cfg(windows)]
 const HUG_SCREEN: f32 = 0.9;
 
+pub(super) fn min_inner_size(decorated: bool) -> egui::Vec2 {
+    if decorated { NORMAL_MIN } else { HUG_MIN * 0.75 }
+}
+
 /// 窗口跟着图片：想要的客户区大小 want（物理像素，已限在最小 / 工作区之间），让 anchor（窗口里的相对位置，0..1）
 /// 在屏幕上不动，再整个挪进工作区。返回 (左, 上, 右, 下)
 #[cfg(windows)]
@@ -246,10 +250,39 @@ impl App {
         SUPPORTED && self.settings.window.borderless && self.editor.is_none()
     }
 
-    /// 这一帧图片透明的地方该不该透出桌面：无边框、没有最大化 / 全屏、没开对话框，正在看的图真有透明的像素
-    pub(crate) fn see_through_wanted(&self, ctx: &egui::Context) -> bool {
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        self.frameless() && !self.fullscreen && !maximized && !self.modal_open() && self.shown.is_some_and(|s| s.translucent)
+    pub(super) fn follows_image(&self) -> bool {
+        self.frameless() && !self.settings.window.borderless_keep_size
+    }
+
+    pub(super) fn floating_frameless(&self, ctx: &egui::Context) -> bool {
+        self.frameless() && !self.fullscreen && !ctx.input(|i| i.viewport().maximized.unwrap_or(false))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn window_outline(&mut self, ui: &egui::Ui) {
+        use crate::platform::windows::WindowFrame;
+        let floating = self.floating_frameless(ui.ctx());
+        let show = floating && self.settings.window.borderless_outline;
+        let color = theme::palette(ui.ctx()).divider;
+        let frame = if self.see_through {
+            WindowFrame::Transparent
+        } else if floating {
+            WindowFrame::Borderless((show && self.grown.is_none()).then(|| [color.r(), color.g(), color.b()]))
+        } else {
+            WindowFrame::System
+        };
+        let applied = match (self.hwnd, self.native_frame) {
+            (None, _) => false,
+            (Some(_), Some((last, applied))) if last == frame => applied,
+            (Some(hwnd), _) => {
+                let applied = frame.apply(hwnd);
+                self.native_frame = Some((frame, applied));
+                applied
+            }
+        };
+        if show && !(matches!(frame, WindowFrame::Borderless(Some(_))) && applied) {
+            ui.painter().rect_stroke(self.canvas, 0.0, Stroke::new(ui.ctx().pixels_per_point().recip(), color), StrokeKind::Inside);
+        }
     }
 
     /// 每帧：标题栏、置顶跟设置和编辑状态走（全屏时不动标题栏，退出全屏后再换）
@@ -258,7 +291,7 @@ impl App {
         if decorated != self.decorated && !self.fullscreen {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(decorated));
             // 无边框时比缩小停下的大小再小一点：winit 的最小值另加几像素边框，Windows 改大小时会照它限住，图片旁边就露出一条背景
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(if decorated { NORMAL_MIN } else { HUG_MIN * 0.75 }));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(min_inner_size(decorated)));
             self.decorated = decorated;
         }
         let top = self.settings.window.always_on_top;
@@ -285,25 +318,22 @@ impl App {
 
     /// 「适应窗口」按的大小：窗口跟着图片时按工作区的九成（不然只会适应现在这个窗口，越缩越小）
     pub(crate) fn fit_area(&self) -> egui::Vec2 {
-        self.hug_area.unwrap_or(self.canvas.size())
+        if self.follows_image() && let Some(area) = self.hug_area { area } else { self.canvas.size() }
     }
 
     /// 每帧最后：无边框时窗口正好包着图片。滚轮缩放时鼠标下的点不动，换图时窗口中心不动；放不下时最大到工作区，
     /// 再放大就在窗口里平移。最大化、全屏、拖动 / 改大小中、开着菜单 / 对话框 / 图片信息时不动窗口
     pub(crate) fn hug(&mut self, ctx: &egui::Context) {
         // 移动 / 改大小窗口时什么都不动（改大小时宽高比要一直锁着）
-        if self.window_op {
-            return;
-        }
         #[cfg(windows)]
-        if self.hug_now(ctx) {
+        if self.follows_image() && (self.window_op || self.hug_now(ctx)) {
             return;
         }
         let _ = ctx;
         self.hug_area = None;
         self.hug_image = None;
-        // 用户关掉了无边框：下次打开时按那时的缩放，不回到以前的
-        if !self.settings.window.borderless {
+        // 用户关掉了窗口跟随图片：下次打开时按那时的缩放，不回到以前的
+        if !self.settings.window.borderless || self.settings.window.borderless_keep_size {
             self.hug_zoom = None;
         }
         #[cfg(windows)]
@@ -313,9 +343,8 @@ impl App {
     #[cfg(windows)]
     fn hug_now(&mut self, ctx: &egui::Context) -> bool {
         use crate::platform::windows as win;
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let (Some(hwnd), Some(s)) = (self.hwnd, self.shown) else { return false };
-        if !self.frameless() || self.fullscreen || maximized || self.menu_open || self.menu_pending || self.modal_open() || self.info_open || self.grown.is_some() {
+        if !self.floating_frameless(ctx) || self.menu_open || self.menu_pending || self.modal_open() || self.info_open || self.grown.is_some() {
             return false;
         }
         let (Some(work), Some(cur)) = (win::work_area(hwnd), win::window_rect(hwnd)) else { return false };
@@ -434,17 +463,10 @@ impl App {
     }
 
     /// (现在的客户区, 要变到的大小)：不是无边框窗口等不用变大的情况 None；放得下时 target 是 None
-    /// 窗口能为菜单、对话框临时变大：无边框，没有最大化、全屏
-    #[cfg(windows)]
-    fn grow_allowed(&self, ctx: &egui::Context) -> bool {
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        self.frameless() && !self.fullscreen && !maximized
-    }
-
     #[cfg(windows)]
     fn grow_plan(&self, ctx: &egui::Context, need: Need) -> Option<(Px, Option<Px>)> {
         use crate::platform::windows as win;
-        if !self.grow_allowed(ctx) {
+        if !self.floating_frameless(ctx) {
             return None;
         }
         let hwnd = self.hwnd?;
@@ -458,10 +480,10 @@ impl App {
     #[cfg(windows)]
     pub(crate) fn update_grow(&mut self, ctx: &egui::Context) {
         let Some(hwnd) = self.hwnd else { return };
-        if !self.grow_allowed(ctx) {
-            // 进了编辑：先回到原来的大小（在那里恢复标题栏）；全屏、最大化交给系统
+        if !self.floating_frameless(ctx) {
+            // 恢复标题栏：先回到原来的大小；全屏、最大化交给系统
             if let Some(g) = self.grown.take()
-                && self.editor.is_some()
+                && !self.frameless()
                 && !g.shrinking
             {
                 self.window_rect = Some((g.home, None));
@@ -548,8 +570,7 @@ impl App {
 
     /// 无边框、没有最大化 / 全屏时：鼠标在边缘上显示改大小的箭头，按下就交给系统改大小
     pub(crate) fn resize_edges(&mut self, ctx: &egui::Context) {
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        if !self.frameless() || self.fullscreen || maximized || self.modal_open() || self.grown.is_some() {
+        if !self.floating_frameless(ctx) || self.modal_open() || self.grown.is_some() {
             return;
         }
         let Some(q) = ctx.input(|i| i.pointer.hover_pos()) else { return };
@@ -557,8 +578,9 @@ impl App {
         ctx.set_cursor_icon(cursor(d));
         if !self.window_op && ctx.input(|i| i.pointer.primary_pressed()) {
             self.window_op = true;
-            // 改大小时图片一直适应窗口（窗口保持图片的宽高比），松开后窗口正好包着图片
-            self.view.fitted = true;
+            if self.follows_image() {
+                self.view.fitted = true;
+            }
             ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
         }
     }
@@ -772,6 +794,42 @@ mod tests {
         assert_eq!((b.min, b.max), (pos2(80.0, 80.0), pos2(240.0, 180.0)));
         assert_eq!(box_in(old, old, 1.25), None);
         assert_eq!(clamp_into((6300, 1500, 6500, 1700), (3840, 0, 6400, 1560)), (6200, 1360, 6400, 1560));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fixed_borderless_does_not_request_window_resizes_even_with_fit_window_enabled() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+        use windows::core::{PCWSTR, w};
+
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, fit_window: true, smooth_zoom: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        let window = unsafe { CreateWindowExW(Default::default(), w!("STATIC"), PCWSTR::null(), WS_POPUP, 60, 60, 800, 600, None, None, None, None) }.unwrap();
+        app.hwnd = Some(window.0 as isize);
+        app.settings.window.borderless = true;
+        app.canvas = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        app.shown = Some(crate::app::Shown { width: 320, height: 200, has_alpha: false, translucent: false });
+        let resize = |app: &mut App| {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.update_window(ui.ctx(), None);
+                app.hug(ui.ctx());
+            });
+            assert!(!out.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_))));
+            app.take_window_rect()
+        };
+        assert!(resize(&mut app).is_some());
+        app.settings.window.borderless_keep_size = true;
+        assert_eq!(app.fit_area(), app.canvas.size());
+        app.shown.as_mut().unwrap().height = 960;
+        app.pending_window_fit = true;
+        assert!(resize(&mut app).is_none());
+        app.rotate(true);
+        app.zoom_set(2.0);
+        assert!(resize(&mut app).is_none());
+        app.settings.window.borderless_keep_size = false;
+        assert!(resize(&mut app).is_some());
+        unsafe { DestroyWindow(window) }.unwrap();
     }
 
     #[cfg(windows)]
