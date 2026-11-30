@@ -2,7 +2,15 @@
 
 状态：2026-10-18 已核实 LiteView **通过微软认证**，用户随后自行点击“立即发布”。2026-10-22 经用户同意，已从 Microsoft Store 实际安装 **1.0.0.0 / SignatureKind=Store**，确认本机所在市场已能交付；完成测试后已卸载。不重复送审或点击发布，不据此宣称所有市场搜索收录均已完成。IARC 正式证书/ID 仍待独立核对。2026-10-30：1.7.0.0 已上架，CN、US、JP、DE、GB 五个市场都能查到、能搜到，年龄分级已显示（见 1.7.0.0 一节）；IARC 证书编号仍要在 Partner Center 核对。
 
-## 1.12.0.0 更新（2026-11-19 提交认证）
+## 1.13.0.0 更新（2026-11-30 提交认证）
+
+- 包：`LiteView-store-1.13.0.0-x64.msix`，SHA-256 `23328139897bea5857018b4c2f8f311a72010d56e5a67d7f1ed0ae811b1c49f7`，取自[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46444577713)的 `Store-submission-x64` artifact。身份为 `ice.LiteView` / 1.13.0.0 / x64，没有测试签名；包内 EXE 与公开 Windows 绿色版的 SHA-256 同为 `2e6f1973def7f7fc7d0dd25ce3c4226c25bf642d6ceaf5a61823f35015233c42`。
+- Submission 19（`1152921505702551731`）已保存并送审。保存后草稿只剩新版，状态为 `Validated`；旧包只从本次提交移除。中英文新增功能均已保存并逐字读回核对。目标仍为 Windows 10/11 Desktop，未开启逐步推出或强制更新。
+- Partner Center 已显示「正在认证更新」「产品在通过认证后立即开始发布」。这是送审回执，不是已上架；无需重复提交。
+
+## 1.12.0.0 更新（2026-11-19 提交认证，2026-11-30 核实已上架）
+
+- 上架：2026-11-30 商店目录在 CN 和 US 均返回 `ice.LiteView_1.12.0.0_x64__rz8m2sa64m4em`，Partner Center 也显示 Submission 18 已在商店上架。
 
 - 包：`LiteView-store-1.12.0.0-x64.msix`，SHA-256 `ca8bde62a7d7154c0d12b798b81e7b5d6618f6f74d33f6bb5cfc1b9dadb9cf87`，取自 [Release 运行 44461513071](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/44461513071)（标签 v1.12.0）的 `Store-submission-x64` artifact。该运行的四平台构建、Windows 安装包与 MSIX 生命周期检查全部通过。
 - 本地核对：身份 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.12.0.0 / x64，没有测试签名。包内 EXE 的 SHA-256 是 `b83d07c110004d78e38354617d6ab96f35d436366d3d8530a98dc135ef7041cd`，与 [GitHub v1.12.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.12.0) 正式 Windows 绿色版完全相同；该 ZIP 的 SHA-256 `869ade2eb2707529f93f21b5c0d9308c5e6fc0a6d89ae3af718bdf3ef45f2a07` 已与公开 `SHA256SUMS.txt` 核对。

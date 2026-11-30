@@ -2,6 +2,12 @@
 
 从 `TODO.md` 移出来的已完成事项，按时间从新到旧。里面的数字和结论都是当时的版本与环境（例如 M0 时 Windows 还用 wgpu，v1.2.0 起改用 Direct3D 11），不代表现状。用户能看到的变化见 [更新日志](CHANGELOG.md) 与各版本的 GitHub Release 说明。
 
+## 2026-11-30 无边框窗口与自定义留白（v1.13.0）
+
+- [v1.13.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.13.0) 已发布为 GitHub Latest，发布提交 `6e30fec`。可选择保留无边框窗口大小、显示细边框、自定义背景和留白不透明度；选色时不会滚动底层设置页，右键菜单可直接打开其他文件。
+- [三平台 CI](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46441515525) 和[四平台发布构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46444577713)均通过。五个公开下载包均已核对 SHA-256；商店 MSIX 内的 EXE 与 Windows 绿色版一致。
+- 微软商店 1.13.0.0 已提交认证，Submission 19 通过认证后自动发布。详见[商店记录](STORE-LISTING.md)。
+
 ## 2026-11-19 图片下面的工具栏：默认开、透明（v1.12.0）
 
 用户反馈：无边框、工具栏在图片下面时，点比例，工具栏占的地方变大，多出一个深灰色的矩形，很难看；并要求把「工具栏放不下时放到图片下面」设成默认。
