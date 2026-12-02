@@ -1,5 +1,5 @@
 //! 图片信息面板（I）：文件、尺寸、格式、EXIF；GPS 默认折叠。从左侧滑出，盖在图片上（右侧是鼠标常在的地方）；
-//! 点图片区域（不拖动）、按 I 或 Esc 关掉。
+//! 单击面板外（不拖动）、按 I 或 Esc 关掉。
 //! 重命名（F2）：只选中主文件名，扩展名不变。
 
 use std::path::{Path, PathBuf};
@@ -99,7 +99,8 @@ impl App {
         INFO_W * ctx.animate_bool_with_time(Id::new("info-open"), self.info_open, 0.15)
     }
 
-    pub(crate) fn info_panel(&mut self, ctx: &egui::Context) {
+    /// was_open 是画布、工具栏处理本帧输入前的状态，用来区分「打开」与「点击外部关闭」。
+    pub(crate) fn info_panel(&mut self, ctx: &egui::Context, was_open: bool) {
         let a = ctx.animate_bool_with_time(Id::new("info-open"), self.info_open, 0.15);
         if a <= 0.0 {
             return;
@@ -123,6 +124,7 @@ impl App {
         let p = theme::palette(ctx);
         let w = INFO_W;
         let full = ctx.content_rect();
+        let height = self.info_bottom(full) - full.top();
         let mut close = false;
         // 平时从窗口左边滑出、盖在图片上；窗口为它变大着时贴着图片左边（图片那块靠着屏幕左边、放不下时盖住图片一点），淡入
         let area = match self.grown_box {
@@ -133,14 +135,14 @@ impl App {
             None => Area::new(Id::new("info")).order(Order::Foreground).anchor(Align2::LEFT_TOP, vec2(-w * (1.0 - a), 0.0)),
         };
         let fade = self.grown_box.is_some();
-        area.show(ctx, |ui| {
+        let panel = area.show(ctx, |ui| {
             if fade {
                 ui.set_opacity(a);
             }
             egui::Frame::new().fill(p.surface).stroke(Stroke::new(1.0, p.divider)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
                 ui.set_width(w - 32.0);
-                ui.set_min_height(full.height() - 32.0);
-                ui.set_max_height(full.height() - 32.0);
+                ui.set_min_height(height - 34.0);
+                ui.set_max_height(height - 34.0);
                 let t = tr();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(t.info).size(16.0));
@@ -176,7 +178,13 @@ impl App {
                 });
             });
         });
-        if close {
+        // 在各个控件处理点击之后统一关闭，图片、留白、工具栏都一样。
+        // 打开按钮那一下不算外部点击；拖动图片、选择面板文字也不关。
+        let outside = was_open && !self.window_op && ctx.input(|i| {
+            i.pointer.button_clicked(egui::PointerButton::Primary)
+                && i.pointer.interact_pos().is_some_and(|p| !panel.response.rect.contains(p))
+        });
+        if close || outside {
             self.info_open = false;
         }
     }

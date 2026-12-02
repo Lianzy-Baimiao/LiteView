@@ -835,11 +835,12 @@ impl App {
         if self.editor.is_some() {
             self.edit_frame(ui);
         } else {
+            let info_was_open = self.info_open;
             self.canvas_ui(ui);
             self.resize_edges(&ctx);
             self.keyboard(&ctx);
             self.chrome(&ctx);
-            self.info_panel(&ctx);
+            self.info_panel(&ctx, info_was_open);
             self.titlebar(&ctx);
             self.flip_tick(&ctx);
             self.hug(&ctx);

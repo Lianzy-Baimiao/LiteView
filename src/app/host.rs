@@ -640,7 +640,8 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
         let Some(d) = &mut r.dock else { return };
         use crate::platform::windows as win;
         let main = hwnd(&r.window).map(|h| h.0 as isize);
-        let around = main.and_then(|m| Some((win::window_rect(m)?, win::work_area(m)?)));
+        // 信息面板让主窗口临时变大时，仍按原来的图片窗口放工具栏，按钮在屏幕上不动。
+        let around = main.and_then(|m| Some((r.app.grown.map(|g| g.home).or_else(|| win::window_rect(m))?, win::work_area(m)?)));
         // 画；透明时画完看弹出菜单该往哪边开，变了（图片窗口挪到了屏幕底边附近 / 挪开了）就按新的再画一次才显示
         for _ in 0..2 {
             if d.dirty || r.app.dock_shot().is_some() || d.next.is_some_and(|t| Instant::now() >= t) {

@@ -24,8 +24,7 @@ const DOCK_ROOM: f32 = 16.0;
 impl App {
     pub(crate) fn chrome(&mut self, ctx: &egui::Context) {
         // 开着对话框、右键菜单时都不出来：重新出现的浮层会排到它们上面，盖住按钮、抢走点击。
-        // 窗口为它们变大着时也不出来（窗口底边离图片很远）
-        let blocked = self.modal_open() || self.menu_open || self.menu_pending || self.grown.is_some();
+        let blocked = self.modal_open() || self.menu_open || self.menu_pending;
         let inside = !blocked && ctx.input(|i| i.pointer.has_pointer());
         // 无边框、窗口比工具栏还窄时，工具栏和播放条放到图片下面的小窗口里（`dock_ui`，窗口循环去画），不在窗口里截断
         // 按这个窗口宽度下会画的那种工具栏（窄时没有「适应窗口」「原始大小」，动图另有播放条）比，放得下就留在窗口里
@@ -34,11 +33,11 @@ impl App {
         if !self.docked && !ctx.input(|i| i.pointer.primary_down()) {
             self.flip.button = None;
         }
-        // 只在鼠标移到窗口底部时显示；它的弹出菜单（比例预设、播放速度）开着时不收起。图片信息面板开着时放在剩下的地方
-        let free = self.free_rect(ctx);
+        // 按原画布定位和感应：信息面板开关不推走按钮；无边框临时扩窗时仍贴着原来的图片。
+        let canvas = self.canvas;
         let bars = if self.is_animated() { 2.0 } else { 1.0 };
         let zone = BAR_GAP + bars * (BAR_H + 8.0) + ZONE_MARGIN;
-        let near = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|q| free.contains(q) && q.y >= free.bottom() - zone);
+        let near = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|q| canvas.contains(q) && q.y >= canvas.bottom() - zone);
         // 小窗口：鼠标在它上面、它的弹出菜单开着、刚离开图片底部或小窗口不到半秒（中间隔着一条缝）时都不收起
         if self.docked && (near || self.dock_hover) {
             self.dock_seen = Some(std::time::Instant::now());
@@ -56,9 +55,8 @@ impl App {
         }
         let o = ctx.animate_bool_with_time(Id::new("toolbar-shown"), show, 0.15);
         let p = theme::palette(ctx);
-        let dx = free.center().x - ctx.content_rect().center().x;
         if o > 0.0 {
-            let bar = Area::new(Id::new("toolbar")).order(Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(dx, -BAR_GAP)).interactable(o > 0.5).show(ctx, |ui| {
+            let bar = Area::new(Id::new("toolbar")).order(Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(canvas.center_bottom() - vec2(0.0, BAR_GAP)).interactable(o > 0.5).show(ctx, |ui| {
                 ui.set_opacity(o);
                 widgets::floating_frame(p).show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -72,7 +70,7 @@ impl App {
         let paused = self.play.as_ref().is_some_and(|pl| !pl.playing);
         let oa = ctx.animate_bool_with_time(Id::new("animbar-shown"), self.is_animated() && (show || paused && inside), 0.15);
         if oa > 0.0 {
-            let anim = Area::new(Id::new("animbar")).order(Order::Foreground).anchor(Align2::CENTER_BOTTOM, vec2(dx, -BAR_GAP - BAR_H - 8.0)).interactable(oa > 0.5).show(
+            let anim = Area::new(Id::new("animbar")).order(Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(canvas.center_bottom() - vec2(0.0, BAR_GAP + BAR_H + 8.0)).interactable(oa > 0.5).show(
                 ctx,
                 |ui| {
                     ui.set_opacity(oa);
@@ -97,6 +95,7 @@ impl App {
     /// 提示和弹出菜单。没有（系统合成用不了）= 小窗口不透明、只有画出来的那么大，工具栏铺在左上角
     #[cfg(windows)]
     pub(crate) fn dock_ui(&mut self, ctx: &egui::Context, float: Option<(egui::Pos2, Align2)>) -> egui::Rect {
+        let info_was_open = self.info_open;
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.flip.button = None;
         }
@@ -127,6 +126,10 @@ impl App {
         // 和窗口里那条比：不透明的小窗口里那条没有 1 点的边框
         self.toolbar_w[kind] = area.response.rect.width() + if float.is_some() { 0.0 } else { 2.0 };
         self.dock_popup = ctx.any_popup_open();
+        // 外置工具栏也在信息面板外；点其它按钮时顺手收起，打开信息的那一下除外。
+        if info_was_open && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)) {
+            self.info_open = false;
+        }
         area.response.rect
     }
 
@@ -144,7 +147,17 @@ impl App {
     /// 窗口循环问：要不要显示浮动工具栏的小窗口
     #[cfg(windows)]
     pub(crate) fn dock_wanted(&self) -> bool {
-        self.docked && self.bar_shown && !self.window_op && !self.fullscreen && self.grown.is_none()
+        self.docked && self.bar_shown && !self.window_op && !self.fullscreen
+    }
+
+    /// 信息面板给固定的工具栏、播放条留出底部空间，不随鼠标悬停改变高度。
+    pub(super) fn info_bottom(&self, full: Rect) -> f32 {
+        if self.docked {
+            full.bottom()
+        } else {
+            let bars = if self.is_animated() { 2.0 } else { 1.0 };
+            (self.canvas.bottom() - BAR_GAP - bars * (BAR_H + 8.0)).max(full.top() + 100.0).min(full.bottom())
+        }
     }
 
     /// 窗口循环告诉界面鼠标在不在小窗口上
@@ -306,7 +319,7 @@ impl App {
         }
     }
 
-    /// 画布去掉图片信息面板占的地方（工具栏、左右按钮、提示放在这里面）
+    /// 画布去掉图片信息面板占的地方（左右按钮和提示避开它，工具栏位置固定）
     pub(crate) fn free_rect(&self, ctx: &egui::Context) -> Rect {
         let mut r = self.canvas;
         r.min.x = (r.min.x + self.info_width(ctx)).min(r.max.x);
@@ -533,6 +546,138 @@ mod tests {
         let decoded = std::sync::Arc::new(crate::decode::Decoded { info, content });
         app.cur = Some(crate::app::Current { path: "a.gif".into(), loaded: Some(Ok(decoded)), preview: None, since: std::time::Instant::now(), clipboard: false });
         app.play = Some(crate::viewer::playback::Playback::new(3, None, true, false));
+    }
+
+    /// 问题 #9：点信息按钮后鼠标留在原位，再点一次就能关闭；面板不能推走或挡住工具栏。
+    #[test]
+    fn the_info_button_stays_in_place_and_can_close_the_panel() {
+        for (width, height, animated, fullscreen) in [(1000.0, 700.0, false, false), (600.0, 700.0, true, false), (520.0, 360.0, true, true)] {
+            let ctx = egui::Context::default();
+            let settings = Settings { ask_default_app: false, ..Default::default() };
+            let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+            play_gif(&mut app);
+            if !animated {
+                app.cur.as_mut().unwrap().loaded = Some(Ok(std::sync::Arc::new(crate::decode::from_rgba(image::RgbaImage::new(400, 300), "PNG"))));
+                app.play = None;
+            }
+            app.fullscreen = fullscreen;
+            app.shown = Some(super::super::Shown { width: 400, height: 300, has_alpha: false, translucent: false });
+            let mut time = 0.0;
+            let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+                time += 0.05;
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height))), time: Some(time), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let info_was_open = app.info_open;
+                    app.canvas_ui(ui);
+                    app.chrome(ui.ctx());
+                    app.info_panel(ui.ctx(), info_was_open);
+                });
+                out.textures_delta.clear();
+            };
+            for _ in 0..6 {
+                frame(&mut app, vec![egui::Event::PointerMoved(pos2(width / 2.0, height - 20.0))]);
+            }
+            let before = ctx.memory(|m| m.area_rect(Id::new("toolbar"))).unwrap();
+            let at = pos2(before.right() - 23.0, before.center().y);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            frame(&mut app, vec![button(true)]);
+            frame(&mut app, vec![button(false)]);
+            assert!(app.info_open, "info button opens the panel at width {width}");
+            for _ in 0..6 {
+                frame(&mut app, vec![]);
+            }
+            let after = ctx.memory(|m| m.area_rect(Id::new("toolbar"))).unwrap();
+            assert_eq!(before, after, "opening info must not move the toolbar at width {width}");
+            let info = ctx.memory(|m| m.area_rect(Id::new("info"))).unwrap();
+            assert!(!info.intersects(after), "info must not cover the toolbar");
+            if animated {
+                let anim = ctx.memory(|m| m.area_rect(Id::new("animbar"))).unwrap();
+                assert!(!info.intersects(anim), "info must not cover the playback controls");
+                assert!((anim.center().x - after.center().x).abs() < 1.0);
+            }
+            frame(&mut app, vec![button(true)]);
+            frame(&mut app, vec![button(false)]);
+            assert!(!app.info_open, "clicking the same position closes info at width {width}");
+            // 面板内部、图片/留白、工具栏上的其它按钮：内部不关，外部的普通单击关掉。
+            let click = |at| vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ];
+            for outside in [pos2(width - 40.0, 80.0), pos2(width - 40.0, height / 2.0), pos2(15.0, height - 20.0), pos2(before.left() + 190.0, before.center().y)] {
+                app.info_open = true;
+                for _ in 0..6 {
+                    frame(&mut app, vec![]);
+                }
+                frame(&mut app, click(pos2(50.0, 60.0)));
+                assert!(app.info_open, "clicking inside the info panel must keep it open");
+                frame(&mut app, click(outside));
+                assert!(!app.info_open, "clicking outside at {outside:?} closes info at width {width}");
+            }
+            app.info_open = true;
+            let start = pos2(width - 40.0, height / 2.0);
+            let end = start - vec2(30.0, 30.0);
+            frame(&mut app, vec![egui::Event::PointerMoved(start)]);
+            frame(&mut app, vec![egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+            frame(&mut app, vec![egui::Event::PointerMoved(end)]);
+            frame(&mut app, vec![egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+            assert!(app.info_open, "dragging outside the panel keeps info open");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_outside_toolbar_stays_available_when_info_grows_the_window() {
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        play_gif(&mut app);
+        app.settings.window.borderless = true;
+        app.info_open = true;
+        app.dock_hover = true;
+        app.grown = Some(super::super::frameless::Grown { home: (500, 300, 800, 500), image: (500, 300, 800, 500), asked: (200, 120, 800, 680), shrinking: false, idle: 0, waited: 0 });
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.canvas = Rect::from_min_size(pos2(300.0, 180.0), vec2(300.0, 200.0));
+            app.chrome(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(app.dock_wanted(), "the info toggle in the outside toolbar must stay available");
+        app.menu_open = true;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.chrome(ui.ctx()));
+        out.textures_delta.clear();
+        assert!(!app.dock_wanted(), "a context menu still hides the toolbar");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_outside_info_button_toggles_on_each_click() {
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        play_gif(&mut app);
+        app.cur.as_mut().unwrap().loaded = Some(Ok(std::sync::Arc::new(crate::decode::from_rgba(image::RgbaImage::new(400, 300), "PNG"))));
+        app.play = None;
+        app.shown = Some(super::super::Shown { width: 400, height: 300, has_alpha: false, translucent: false });
+        app.canvas = Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 200.0));
+        let mut time = 0.0;
+        let mut frame = |app: &mut App, events| {
+            time += 0.05;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 420.0))), time: Some(time), events, ..Default::default() };
+            let mut bar = Rect::NOTHING;
+            let mut out = ctx.run_ui(input, |_| bar = app.dock_ui(&ctx, Some((pos2(16.0, 16.0), Align2::LEFT_TOP))));
+            out.textures_delta.clear();
+            bar
+        };
+        frame(&mut app, vec![]);
+        let bar = frame(&mut app, vec![]);
+        let at = pos2(bar.right() - 23.0, bar.bottom() - 23.0);
+        for expected in [true, false, true, false] {
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            frame(&mut app, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+            frame(&mut app, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+            assert_eq!(app.info_open, expected, "toolbar {bar:?}, click {at:?}");
+        }
     }
 
     /// 窗口里的一帧，过 50 ms；和 `App::frame` 一样先处理按键、再画工具栏。返回这一帧的窗口命令

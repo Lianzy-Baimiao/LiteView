@@ -2,6 +2,12 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.14.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.14.0)（2026-12-02）
+
+- 查看图片时单击鼠标中键，可在「滚轮缩放」和「滚轮翻图」之间切换，短暂提示并记住选择；Ctrl+滚轮始终缩放，编辑时中键仍可拖动画布（[#9](https://github.com/Lianzy-Baimiao/LiteView/issues/9)）。
+- 打开图片信息时，底部工具栏和动图播放条保持原位，信息按钮可在原位置再点一次关闭；单击面板外的图片、留白或其它工具栏按钮也会收起信息。无边框小窗口临时扩展以显示信息时，图片下面的工具栏也保持在原位置。
+- 微调应用图标的山峰、太阳和留白，保留蓝底山景的图片浏览器形象；各平台和商店图标同步更新。
+
 ## [v1.13.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.13.0)（2026-11-30）
 
 - Windows 无边框模式可在右键菜单「窗口」中分别开启「保留窗口大小」和细边框。默认仍随图片调整大小、不显示边线；修复窗口顶部多出亮线的问题。

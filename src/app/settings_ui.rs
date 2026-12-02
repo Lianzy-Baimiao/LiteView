@@ -369,6 +369,7 @@ impl App {
             Page::View => {
                 row(ui, t.s_fit, |ui| choose(ui, &mut s.fit_mode, &[(FitMode::Fit, t.s_fit_fit), (FitMode::Actual, t.s_fit_actual), (FitMode::FitWidth, t.s_fit_width)]));
                 row(ui, t.s_wheel, |ui| choose(ui, &mut s.wheel, &[(WheelAction::Zoom, t.s_wheel_zoom), (WheelAction::Navigate, t.s_wheel_nav)]));
+                ui.label(RichText::new(t.s_wheel_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
                 row(ui, t.s_double, |ui| {
                     choose(ui, &mut s.double_click, &[(DoubleClick::ToggleFit, t.s_double_fit), (DoubleClick::Fullscreen, t.s_double_full), (DoubleClick::Close, t.s_double_close)])
                 });

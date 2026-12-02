@@ -37,7 +37,7 @@ Windows 安装包需 Inno Setup 6：
 
 ## Microsoft Store MSIX
 
-产品身份来自已经预留的 LiteView（Store ID `9PCG7D394JFC`），源清单位于 `packaging/msix/AppxManifest.xml`。产品版本 `X.Y.Z` 对应商店包版本 `X.Y.Z.0`：本版 `1.13.0` 对应 `1.13.0.0`，历史版本见[商店提交记录](STORE-LISTING.md)。商店包第一段必须非零、第四段必须为零。每次已提交版本更新应使用更高版本，不覆盖旧包。
+产品身份来自已经预留的 LiteView（Store ID `9PCG7D394JFC`），源清单位于 `packaging/msix/AppxManifest.xml`。产品版本 `X.Y.Z` 对应商店包版本 `X.Y.Z.0`：本版 `1.14.0` 对应 `1.14.0.0`，历史版本见[商店提交记录](STORE-LISTING.md)。商店包第一段必须非零、第四段必须为零。每次已提交版本更新应使用更高版本，不覆盖旧包。
 
 Windows MSVC 的 CI 和 Release 使用 `RUSTFLAGS=-C target-feature=+crt-static`，静态链接 VC 运行库。MSIX 打包器读取 PE 导入表，拒绝未附带的 VCRUNTIME/MSVCP/MinGW 运行库；不因为开发机装了运行库就假设用户也有。
 
@@ -46,12 +46,12 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static' # MSVC
 cargo build --locked --release
 cargo about generate --locked -o LICENSES.html packaging/licenses.hbs
 python -m unittest discover -s packaging -p 'test_*.py'
-python packaging/msix.py --binary target/release/LiteView.exe --store-version 1.13.0.0 --makeappx 'C:\Program Files (x86)\Windows Kits\10\bin\<SDK版本>\x64\makeappx.exe'
+python packaging/msix.py --binary target/release/LiteView.exe --store-version 1.14.0.0 --makeappx 'C:\Program Files (x86)\Windows Kits\10\bin\<SDK版本>\x64\makeappx.exe'
 ```
 
 MakePri 与 MakeAppx 必须来自 Windows SDK。默认在同目录寻找 MakePri，也可显式传 `--makepri`。打包器不安装任何包/证书，不关闭验证，不需要商用证书；输出未签名的商店提交候选及 JSON 记录（版本、身份、SHA-256、导入DLL和暂存路径）。输出目录默认 `dist/store`，已有同名产物会拒绝覆盖；本地重试用新的 `--output`。暂存布局保留，不递归删除已有目录。
 
-图标已由应用使用的 SVG 生成并入库，包含100/125/150/200/400%倍率；只有改图标时才需要 `cargo run --locked --release --example store_assets`。不依赖 Python 图像库。MakePri 把中英文字符串及所有倍率放在一个包里；MakeAppx 执行默认语义校验。
+图标从 `assets/app.svg` 生成并入库。修改后运行 `cargo run --locked --release --example icon` 同步 Windows ICO、Linux PNG 和 macOS ICNS，再运行 `cargo run --locked --release --example store_assets` 同步商店图标（100/125/150/200/400% 倍率及任务栏目标尺寸）。不依赖 Python 图像库。MakePri 把中英文字符串及所有倍率放在一个包里；MakeAppx 执行默认语义校验。
 
 发布工作流在一次性 GitHub Windows runner 上额外执行 `packaging/test_msix_lifecycle.ps1`。脚本拒绝在日常本机执行；使用两天有效期、不可导出私钥的临时测试证书，只信任在该 runner 的 TrustedPeople（非 Root），只签测试副本。验证真实包身份启动、WinRT配置路径、普通版注册保留、升级、卸载，并在 finally 中清理包和证书。临时签名绝不能冒充公众信任签名，测试副本绝不能上传商店或公开分发。
 

@@ -97,10 +97,6 @@ impl App {
                 paint_checker(&ctx, ui.painter(), fill, p.checker);
             }
         }
-        // 变大着时点图片那块外面（透明的地方）：关掉图片信息（菜单、对话框各自会关）
-        if self.grown_box.is_some() && ui.interact(full, ui.id().with("outside"), Sense::click()).clicked() {
-            self.info_open = false;
-        }
         if let Some((s, img_rect)) = image {
             let painter = ui.painter_at(rect);
             if s.has_alpha && self.settings.background != Background::Checker && !image_clear {
@@ -115,10 +111,6 @@ impl App {
         let resp = ui.interact(rect, ui.id().with("canvas"), Sense::click_and_drag());
         self.pointer(&ctx, &resp);
         self.menu_open = self.context_menu(&resp);
-        // 图片信息开着：点一下图片区域（不拖动）就关掉
-        if self.info_open && resp.clicked() && !self.window_op {
-            self.info_open = false;
-        }
         match &self.cur {
             None => self.empty_state(ui, rect),
             Some(c) => match &c.loaded {
@@ -304,6 +296,15 @@ impl App {
                     self.show_zoom();
                 }
             }
+        }
+        if resp.clicked_by(egui::PointerButton::Middle) && !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx) {
+            self.settings.wheel = match self.settings.wheel {
+                WheelAction::Zoom => WheelAction::Navigate,
+                WheelAction::Navigate => WheelAction::Zoom,
+            };
+            self.wheel_acc = 0.0;
+            self.show_toast(if self.settings.wheel == WheelAction::Zoom { tr().wheel_zoom } else { tr().wheel_nav });
+            self.save_settings();
         }
         if resp.hovered() {
             let (mut factor, mut nav) = (1.0f32, 0.0f32);
@@ -556,6 +557,7 @@ mod drag_tests {
                 let resp = ui.interact(ui.max_rect(), ui.id().with("canvas"), Sense::click_and_drag());
                 self.app.pointer(ui.ctx(), &resp);
             });
+            out.textures_delta.clear();
             out.viewport_output.remove(&ViewportId::ROOT).unwrap().commands
         }
 
@@ -567,6 +569,61 @@ mod drag_tests {
             assert!(!self.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]).contains(&ViewportCommand::StartDrag));
             assert!(!self.button(true).contains(&ViewportCommand::StartDrag));
             self.frame(vec![Event::PointerMoved(pos2(380.0, 360.0))])
+        }
+    }
+
+    #[test]
+    fn middle_click_switches_wheel_mode_and_ctrl_wheel_still_zooms() {
+        let mut c = Canvas::new(6000, 4000, 1.0);
+        c.app.settings.smooth_zoom = false;
+        let at = pos2(300.0, 300.0);
+        let click = |c: &mut Canvas| {
+            c.frame(vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                c.frame(vec![Event::PointerButton { pos: at, button: PointerButton::Middle, pressed, modifiers: Modifiers::NONE }]);
+            }
+        };
+        let wheel = |modifiers| Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 0.4), phase: egui::TouchPhase::Move, modifiers };
+        c.app.wheel_acc = -0.8;
+        click(&mut c);
+        assert_eq!(c.app.settings.wheel, WheelAction::Navigate);
+        assert_eq!(c.app.wheel_acc, 0.0);
+        assert_eq!(c.app.toast.as_ref().map(|t| t.0.as_str()), Some(tr().wheel_nav));
+        c.frame(vec![wheel(Modifiers::NONE)]);
+        assert_eq!(c.app.view.zoom, 1.0);
+        assert_eq!(c.app.wheel_acc, 0.4);
+        c.modifiers = Modifiers::COMMAND;
+        c.frame(vec![wheel(Modifiers::COMMAND)]);
+        assert!(c.app.view.zoom > 1.0, "Ctrl+wheel zooms even in navigation mode");
+        c.modifiers = Modifiers::NONE;
+        click(&mut c);
+        assert_eq!(c.app.settings.wheel, WheelAction::Zoom);
+        assert_eq!(c.app.wheel_acc, 0.0);
+        let before = c.app.view.zoom;
+        c.frame(vec![wheel(Modifiers::NONE)]);
+        assert!(c.app.view.zoom > before);
+    }
+
+    #[test]
+    fn middle_drag_and_middle_click_behind_a_menu_or_dialog_do_not_switch_modes() {
+        let at = pos2(300.0, 300.0);
+        for blocked in 0..4 {
+            let mut c = Canvas::new(6000, 4000, 1.0);
+            match blocked {
+                1 => c.app.menu_open = true,
+                2 => c.app.menu_pending = true,
+                3 => {
+                    c.app.settings_page = Some(crate::app::settings_ui::Page::General);
+                    c.app.settings_window_failed = true;
+                }
+                _ => {}
+            }
+            c.frame(vec![Event::PointerMoved(at)]);
+            c.frame(vec![Event::PointerButton { pos: at, button: PointerButton::Middle, pressed: true, modifiers: Modifiers::NONE }]);
+            let end = if blocked == 0 { pos2(380.0, 360.0) } else { at };
+            c.frame(vec![Event::PointerMoved(end)]);
+            c.frame(vec![Event::PointerButton { pos: end, button: PointerButton::Middle, pressed: false, modifiers: Modifiers::NONE }]);
+            assert_eq!(c.app.settings.wheel, WheelAction::Zoom, "blocked case {blocked}");
         }
     }
 
