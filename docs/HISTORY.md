@@ -12,6 +12,8 @@
 - 面板外的单击统一在控件处理输入后收起信息，包括图片、留白、底部工具栏及外置工具栏。区分本帧打开面板的点击，避免打开后立即关闭；面板内部操作、拖动图片不关闭，I / Esc 和原位信息按钮仍可关闭。
 - Release 单元测试 267 项通过、4 项按原规则跳过；全 targets Release Clippy 零警告。回归包含按钮原位开关、窄 / 矮窗口和动图面板避让、面板内外点击与拖动、中键切换及 Ctrl+滚轮。私有 Windows 桌面核对普通 / 窄窗口和动图截图、真实中键切换及设置落盘、编辑模式、外置工具栏连续开关与扩窗前后坐标；证据和回放在忽略目录 `dist/issue9-20261202/`。
 - 应用图标采用用户确认的 A 山景微调方案，保留蓝底、山峰和太阳。ICO、Linux PNG、macOS ICNS 和 MSIX 各尺寸从同一 SVG 生成；`examples/icon.rs` 补齐 PNG / ICNS 生成，避免各平台图标不同步。
+- [v1.14.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.14.0) 已发布为 GitHub Latest，发布提交 `b519eb5`。[三平台 CI](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46825352996)、[四平台发布演练](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46825352038)和[正式 Release](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46828363762)全部通过，包括 Windows 安装包与 MSIX 生命周期检查。五个公开下载包的 SHA-256 已与校验清单及 GitHub 附件摘要核对；商店包内 EXE 与绿色版一致。
+- 微软商店 1.14.0.0 已提交认证，Submission 20 通过认证后自动发布。提交前确认 Submission 19 已上架，详见[商店记录](STORE-LISTING.md)。在 [#9](https://github.com/Lianzy-Baimiao/LiteView/issues/9#issuecomment-7338179660) 回复了三项更新、下载链接与商店审核状态，并以 completed 关闭。
 
 ## 2026-11-30 无边框窗口与自定义留白（v1.13.0）
 
