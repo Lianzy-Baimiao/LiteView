@@ -40,6 +40,7 @@ impl App {
 
     /// 显示 folder 的当前项；解码完成前继续显示旧图
     pub(crate) fn show_current(&mut self) {
+        self.thumbnails.set_allowed(false);
         let Some(path) = self.folder.current().map(PathBuf::from) else {
             self.cur = None;
             self.tex = Tex::None;
@@ -235,12 +236,14 @@ impl App {
     pub(crate) fn poll_watch(&mut self, ctx: &egui::Context) {
         let dir = self.cur.as_ref().filter(|c| !c.clipboard).and_then(|_| self.folder.dir()).map(PathBuf::from);
         if dir != self.watch_dir {
+            self.thumbnails.clear();
             self.watch = dir.as_deref().and_then(|d| crate::viewer::watch::Watch::new(d, ctx.clone()));
             self.watch_dir = dir;
         }
         let Some(changes) = self.watch.as_mut().and_then(|w| w.poll(ctx)) else { return };
         self.self_saved.retain(|(_, t)| t.elapsed().as_secs_f32() < 3.0);
         for p in &changes.paths {
+            self.thumbnails.invalidate(p);
             self.loader.forget(p);
         }
         if changes.list {
@@ -263,6 +266,7 @@ impl App {
         let Some(c) = &mut self.cur else { return };
         let path = c.path.clone();
         self.loader.forget(&path);
+        self.thumbnails.invalidate(&path);
         c.loaded = None;
         c.preview = None;
         c.since = Instant::now();

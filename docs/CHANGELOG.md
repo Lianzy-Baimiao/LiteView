@@ -2,6 +2,15 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.15.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.15.0)（2026-12-06）
+
+作者：lianzy
+
+- 新增可选文件夹缩略图，默认关闭。底部工具栏或「设置 → 查看」可开启；鼠标移到底部后，滚轮或拖动浏览，点击任意缩略图切换，当前图片高亮（[#10](https://github.com/Lianzy-Baimiao/LiteView/issues/10)）。图片下方的外置工具栏也支持开关并立即保存。
+- 缩略图按可见范围加载，缓存仅保存在内存中；关闭功能释放缓存并停止后台服务。多窗口模式和缩略图同时开启时，设置页、按钮提示和开启提醒说明额外的内存及 CPU 开销。
+- 修复 Windows 记住屏幕外坐标后，启动只在任务栏可见的问题；普通窗口和最大化后的还原位置都回到可见区域。
+- 修复动图播放速度换算的浮点精度误差。
+
 ## [v1.14.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.14.0)（2026-12-02）
 
 - 查看图片时单击鼠标中键，可在「滚轮缩放」和「滚轮翻图」之间切换，短暂提示并记住选择；Ctrl+滚轮始终缩放，编辑时中键仍可拖动画布（[#9](https://github.com/Lianzy-Baimiao/LiteView/issues/9)）。

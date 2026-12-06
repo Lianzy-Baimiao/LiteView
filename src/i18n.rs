@@ -76,6 +76,8 @@ strings! {
     mosaic: "打码", "Redact";
     delete: "删除", "Delete";
     info: "图片信息", "Image info";
+    thumbnails_on: "开启文件夹缩略图", "Enable folder thumbnails";
+    thumbnails_off: "关闭文件夹缩略图", "Disable folder thumbnails";
     settings: "设置", "Settings";
     open: "打开图片", "Open image";
     paste: "粘贴", "Paste";
@@ -198,6 +200,12 @@ strings! {
     s_double_close: "关闭窗口", "Close window";
     s_preload: "预读前后几张", "Preload neighbors";
     s_cache: "缓存上限（MB）", "Cache limit (MB)";
+    s_thumbnail_strip: "底部显示同文件夹缩略图", "Show folder thumbnails at the bottom";
+    s_thumbnail_strip_hint: "鼠标移到底部显示；滚轮或拖动浏览，点击切图。仅按需加载，缓存不写入磁盘。", "Move the pointer to the bottom to show thumbnails. Scroll or drag to browse, and click to open. Thumbnails load on demand and stay in memory.";
+    s_thumbnail_multi_hint: "性能提示：多窗口同时开启缩略图时，内存占用随窗口数增加，同时生成缩略图可能增加 CPU 负载。窗口较多时，建议按需关闭缩略图。", "Performance tip: Enabling thumbnails in multiple windows increases memory use with each window. Generating thumbnails simultaneously can increase CPU load. Consider turning thumbnails off when many windows are open.";
+    thumbnail_multi_toast: "多窗口缩略图会增加内存和 CPU 占用", "Thumbnails in multiple windows increase memory and CPU use";
+    thumbnail_loading: "正在加载缩略图", "Loading thumbnail";
+    thumbnail_unavailable: "暂无缩略图，点击打开图片", "Preview unavailable; click to open the image";
     s_nearest: "放大超过多少改用最近邻（%）", "Show pixels above zoom (%)";
     s_sort: "排序", "Sort by";
     s_sort_name: "文件名", "Name";

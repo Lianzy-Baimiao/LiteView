@@ -426,13 +426,20 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
         // （有的话显示过一次系统标题栏，也就是进过编辑，那层就不透明了），只能在建窗口时决定；普通窗口照旧
         let borderless = builder.decorations == Some(false);
         let composited = borderless && crate::platform::d3d11::composition_available();
+        // 先校正普通窗口的位置再最大化，否则最大化时在屏内，点击还原却会回到失效的屏外坐标。
+        let maximized = builder.maximized == Some(true);
+        builder = builder.with_maximized(false);
         let window = Arc::new(create_window(&ctx, event_loop, &builder, composited).map_err(|e| format!("create window: {e}"))?);
         let hwnd = hwnd(&window).ok_or("no HWND")?;
         // 窗口还没显示，看不到挪动
+        crate::platform::windows::use_system_dpi_rect(hwnd.0 as isize);
+        crate::platform::windows::recover_offscreen_window(hwnd.0 as isize);
         if self.place.cascade {
             crate::platform::windows::cascade(hwnd.0 as isize, crate::i18n::tr().app_name, (CASCADE_STEP * window.scale_factor()).round() as i32);
         }
-        crate::platform::windows::use_system_dpi_rect(hwnd.0 as isize);
+        if maximized {
+            window.set_maximized(true);
+        }
         crate::platform::windows::keep_resize_aspect(hwnd.0 as isize);
         let mut last = String::new();
         let mut painter = None;

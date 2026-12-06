@@ -6,5 +6,6 @@ pub mod loader;
 pub mod playback;
 pub mod svg;
 pub mod texture;
+pub mod thumbnails;
 pub mod view;
 pub mod watch;

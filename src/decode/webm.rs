@@ -255,10 +255,8 @@ pub fn parse(d: &[u8]) -> Result<Webm<'_>, Error> {
                     }
                 }
             }
-            TRACKS => {
-                if video.is_none() {
-                    video = children(d, e.start, e.end).filter(|c| c.id == TRACK_ENTRY).find_map(|c| track(d, &c));
-                }
+            TRACKS if video.is_none() => {
+                video = children(d, e.start, e.end).filter(|c| c.id == TRACK_ENTRY).find_map(|c| track(d, &c));
             }
             CLUSTER => {
                 let Some(t) = &video else { return Err(bad("Cluster before Tracks")) };

@@ -203,6 +203,28 @@ pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     Some((r.left, r.top, r.right, r.bottom))
 }
 
+/// 启动时保存的位置可能属于已断开的显示器；完全在屏外时移回最近工作区，显示前完成，不抢焦点。
+pub fn recover_offscreen_window(hwnd: isize) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow};
+    if !unsafe { MonitorFromWindow(HWND(hwnd as *mut core::ffi::c_void), MONITOR_DEFAULTTONULL) }.is_invalid() {
+        return;
+    }
+    let (Some(rect), Some(work)) = (window_rect(hwnd), work_area(hwnd)) else { return };
+    if let Some(rect) = centered_in_work_area((rect.2 - rect.0, rect.3 - rect.1), work) {
+        set_window_rect(hwnd, rect);
+    }
+}
+
+fn centered_in_work_area(size: (i32, i32), work: (i32, i32, i32, i32)) -> Option<(i32, i32, i32, i32)> {
+    let (width, height) = (work.2 - work.0, work.3 - work.1);
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let (w, h) = (size.0.clamp(1, width), size.1.clamp(1, height));
+    let (x, y) = (work.0 + (width - w) / 2, work.1 + (height - h) / 2);
+    Some((x, y, x + w, y + h))
+}
+
 /// 浮动工具栏的小窗口：不出现在任务栏和 Alt+Tab 里，点它不抢图片窗口的焦点；Win11 圆角
 pub fn style_dock(hwnd: isize) {
     use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
@@ -583,6 +605,37 @@ mod tests {
     /// 建真窗口的测试一个一个来：建 winit 的事件循环时整个进程换成按每个显示器缩放，别的测试读窗口位置读到一半，
     /// 坐标就从 96 DPI 的变成实际像素
     static REAL_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn offscreen_recovery_respects_negative_work_areas_and_small_displays() {
+        use super::centered_in_work_area;
+        assert_eq!(centered_in_work_area((267, 267), (0, 0, 1360, 728)), Some((546, 230, 813, 497)));
+        assert_eq!(centered_in_work_area((800, 600), (-1920, -200, 0, 840)), Some((-1360, 20, -560, 620)));
+        assert_eq!(centered_in_work_area((3000, 2000), (-1280, 0, 0, 680)), Some((-1280, 0, 0, 680)));
+        assert_eq!(centered_in_work_area((800, 600), (0, 0, 0, 0)), None);
+    }
+
+    #[test]
+    fn offscreen_recovery_moves_a_hidden_window_without_showing_it() {
+        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, IsWindowVisible, WINDOW_EX_STYLE, WS_POPUP};
+        use windows::core::w;
+        let _one_at_a_time = REAL_WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+        let window = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("offscreen recovery test"), WS_POPUP, -100_000, -100_000, 267, 267, None, None, None, None) }.unwrap();
+        assert!(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONULL) }.is_invalid());
+        super::recover_offscreen_window(window.0 as isize);
+        let rect = super::window_rect(window.0 as isize).unwrap();
+        let on_screen = !unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONULL) }.is_invalid();
+        let visible = unsafe { IsWindowVisible(window) }.as_bool();
+        // 已经在屏内时不移动；也不改变原来的大小。
+        super::recover_offscreen_window(window.0 as isize);
+        let again = super::window_rect(window.0 as isize).unwrap();
+        unsafe { DestroyWindow(window) }.unwrap();
+        assert!(on_screen);
+        assert!(!visible);
+        assert_eq!((rect.2 - rect.0, rect.3 - rect.1), (267, 267));
+        assert_eq!(rect, again);
+    }
 
     /// 真的 winit 窗口收 WM_DPICHANGED（换成另一个缩放）：没接时 winit 用自己算的矩形，接上后用系统给的
     #[test]

@@ -1,4 +1,4 @@
-//! 图标：Fluent UI System Icons（MIT，assets/icons），编进程序里。
+//! 图标：Fluent UI System Icons（MIT）及自绘的缩略图图标（assets/icons），编进程序里。
 //! 按当前缩放栅格化成白色蒙版纹理，画的时候按需要的颜色着色。
 
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ macro_rules! icons {
 
 icons! {
     Prev => "prev", Next => "next", ZoomIn => "zoom_in", ZoomOut => "zoom_out", Fit => "fit", Actual => "actual",
-    RotateCw => "rotate_cw", RotateCcw => "rotate_ccw", Edit => "edit", Delete => "delete", Info => "info",
+    RotateCw => "rotate_cw", RotateCcw => "rotate_ccw", Edit => "edit", Delete => "delete", Thumbnails => "thumbnails", Info => "info",
     Play => "play", Pause => "pause", FramePrev => "frame_prev", FrameNext => "frame_next", Open => "open",
     Image => "image", ImageOff => "image_off", Paste => "paste", Settings => "settings", Fullscreen => "fullscreen",
     Close => "close", Warning => "warning", Undo => "undo", Redo => "redo", Select => "select", Crop => "crop",
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn icons_rasterize() {
-        for icon in [Icon::Prev, Icon::Mosaic, Icon::Lasso, Icon::Ellipse] {
+        for icon in [Icon::Prev, Icon::Mosaic, Icon::Lasso, Icon::Ellipse, Icon::Thumbnails] {
             let img = rasterize(icon.svg(), 40);
             assert!(img.pixels.iter().any(|p| p.a() > 200), "{icon:?} is blank");
         }

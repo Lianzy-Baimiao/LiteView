@@ -203,6 +203,8 @@ pub struct Settings {
     pub double_click: DoubleClick,
     pub preload: u32,
     pub cache_mb: u32,
+    /// 鼠标移到底部时显示同文件夹的缩略图；关闭时不创建缩略图任务。
+    pub thumbnail_strip: bool,
     pub lock_zoom: bool,
     pub sort: SortKey,
     pub sort_desc: bool,
@@ -288,6 +290,7 @@ impl Default for Settings {
             double_click: DoubleClick::ToggleFit,
             preload: 1,
             cache_mb: 512,
+            thumbnail_strip: false,
             lock_zoom: false,
             sort: SortKey::Name,
             sort_desc: false,

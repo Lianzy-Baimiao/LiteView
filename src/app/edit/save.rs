@@ -131,6 +131,7 @@ impl App {
     /// 保存完成
     pub(crate) fn edit_saved(&mut self, ed: &mut Editor, done: SaveDone) {
         ed.saving = false;
+        self.thumbnails.invalidate(&done.dest);
         let d = match done.result {
             Ok(Ok(d)) => d,
             Ok(Err(e)) => {

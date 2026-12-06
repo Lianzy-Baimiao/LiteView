@@ -365,6 +365,7 @@ impl App {
                 widgets::checkbox(ui, &mut multi, t.s_multi_window);
                 s.single_instance = !multi;
                 ui.label(RichText::new(t.s_multi_window_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
+                thumbnail_performance_hint(ui, s);
             }
             Page::View => {
                 row(ui, t.s_fit, |ui| choose(ui, &mut s.fit_mode, &[(FitMode::Fit, t.s_fit_fit), (FitMode::Actual, t.s_fit_actual), (FitMode::FitWidth, t.s_fit_width)]));
@@ -379,6 +380,10 @@ impl App {
                 sort_rows(ui, s);
                 row(ui, t.s_preload, |ui| number(ui, &mut s.preload, 0.0..=3.0));
                 row(ui, t.s_cache, |ui| number(ui, &mut s.cache_mb, 128.0..=4096.0));
+                widgets::checkbox(ui, &mut s.thumbnail_strip, t.s_thumbnail_strip);
+                ui.label(RichText::new(t.s_thumbnail_strip_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
+                thumbnail_performance_hint(ui, s);
+                ui.add_space(6.0);
                 row(ui, t.s_nearest, |ui| number(ui, &mut s.nearest_above, 100.0..=1600.0));
                 widgets::checkbox(ui, &mut s.smooth_zoom, t.s_smooth);
                 widgets::checkbox(ui, &mut s.drag_inertia, t.s_inertia);
@@ -510,6 +515,9 @@ impl App {
                 self.folder.resort(order);
             }
         }
+        if self.settings.thumbnail_strip != before.thumbnail_strip {
+            self.set_thumbnail_strip(self.settings.thumbnail_strip);
+        }
         if self.settings.single_instance != before.single_instance {
             // 之后打开的图片是新进程按文件里的设置决定开不开新窗口：马上存，不等关掉设置
             self.save_settings();
@@ -517,7 +525,14 @@ impl App {
             if self.settings.single_instance {
                 self.serve_others(ctx, true);
             }
+            self.update_thumbnail_performance_toast();
         }
+    }
+}
+
+fn thumbnail_performance_hint(ui: &mut Ui, settings: &Settings) {
+    if !settings.single_instance && settings.thumbnail_strip {
+        ui.label(RichText::new(tr().s_thumbnail_multi_hint).size(12.0).color(ui.visuals().warn_fg_color));
     }
 }
 
@@ -525,6 +540,38 @@ impl App {
 mod tests {
     use super::*;
     use egui::{Event, Pos2, RawInput, Rect, accesskit::Role, pos2, vec2};
+
+    #[test]
+    fn thumbnail_performance_hint_tracks_both_options_on_both_settings_pages() {
+        for page in [Page::General, Page::View] {
+            let ctx = egui::Context::default();
+            let settings = Settings { ask_default_app: false, ..Default::default() };
+            let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+            // Both enable orders, disabling either option, and an unrelated edit while both remain enabled.
+            for (single, thumbnails) in [(true, false), (false, false), (false, true), (false, true), (true, true), (false, true), (false, false)] {
+                let before = app.settings.clone();
+                let previous_toast = app.toast.clone();
+                app.settings.single_instance = single;
+                app.settings.thumbnail_strip = thumbnails;
+                app.settings.preload = (app.settings.preload + 1) % 4;
+                app.apply_settings(&ctx, &before);
+                assert_eq!(app.toast.as_ref().map(|(text, _)| text.as_str()), (!single && thumbnails).then_some(tr().thumbnail_multi_toast));
+                if single == before.single_instance && thumbnails == before.thumbnail_strip {
+                    assert_eq!(app.toast, previous_toast, "unrelated edits must not repeat the reminder");
+                }
+                let render = |app: &mut App| ctx.run_ui(RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 1200.0))), ..Default::default()
+                }, |ui| app.settings_page_ui(ui, page));
+                render(&mut app);
+                let output = render(&mut app);
+                let shown = output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == tr().s_thumbnail_multi_hint));
+                assert_eq!(shown, !single && thumbnails, "{page:?}, single={single}, thumbnails={thumbnails}");
+            }
+            app.show_toast(tr().copied);
+            app.set_thumbnail_strip(false);
+            assert_eq!(app.toast.as_ref().map(|(text, _)| text.as_str()), Some(tr().copied), "preserve unrelated reminders");
+        }
+    }
 
     fn settings_drag(open_picker: bool) -> (Option<f32>, Option<f32>) {
         let ctx = egui::Context::default();

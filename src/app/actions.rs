@@ -72,7 +72,7 @@ impl App {
 
     /// 只显示着缩略图：先解码原图，到了再做这件事；返回 true = 已推迟
     fn defer_until_full(&mut self, action: PendingAction) -> bool {
-        if self.decoded().is_some() || !self.cur.as_ref().is_some_and(|c| c.preview.is_some()) {
+        if self.decoded().is_some() || self.cur.as_ref().is_none_or(|c| c.preview.is_none()) {
             return false;
         }
         self.pending_action = Some(action);
@@ -148,6 +148,7 @@ impl App {
 
     /// 先从列表里拿掉并显示下一张，再在后台删除
     pub(crate) fn do_delete(&mut self, path: std::path::PathBuf, forever: bool) {
+        self.thumbnails.invalidate(&path);
         if self.folder.current() == Some(path.as_path()) {
             self.view.xf = Default::default();
             self.folder.remove_current();

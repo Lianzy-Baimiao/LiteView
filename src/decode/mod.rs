@@ -11,6 +11,7 @@ mod tiff_meta;
 mod limits_tests;
 pub mod sniff;
 pub mod timing;
+pub mod thumbnail;
 #[cfg(windows)]
 mod vp9;
 pub mod webm;

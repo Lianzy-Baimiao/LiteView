@@ -240,6 +240,12 @@ pub struct Loader {
 }
 
 impl Loader {
+    /// Optional folder thumbnails yield to both main decode and neighbor preload.
+    pub fn background_idle(&self) -> bool {
+        let q = self.shared.queue.lock().expect("lock");
+        q.busy.is_empty() && q.jobs.is_empty()
+    }
+
     pub fn new(threads: usize, opts: Options, budget: usize) -> Self {
         let (tx, rx) = channel();
         let shared = Arc::new(Shared {

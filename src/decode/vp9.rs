@@ -343,14 +343,10 @@ pub fn each_frame(w: &Webm, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Resu
     };
     for fr in &w.frames {
         color.push(fr.data)?;
-        match (&mut alpha, fr.alpha) {
-            (Some(a), Some(data)) => {
-                if a.push(data).is_err() {
-                    alpha = None;
-                }
-            }
-            (Some(_), None) => alpha = None,
-            _ => {}
+        if let Some(a) = alpha.as_mut()
+            && fr.alpha.is_none_or(|data| a.push(data).is_err())
+        {
+            alpha = None;
         }
         if !emit(&mut color, &mut alpha, &mut done, false) {
             return Ok(());

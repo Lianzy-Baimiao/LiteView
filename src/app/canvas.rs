@@ -257,6 +257,11 @@ impl App {
     }
 
     fn pointer(&mut self, ctx: &egui::Context, resp: &egui::Response) {
+        // 画布先于浮层处理输入；连缩略图条刚出现的一帧也不能透传滚轮、点击或拖动。
+        if self.thumbnail_strip_blocks_pointer(ctx) {
+            self.fling = Vec2::ZERO;
+            return;
+        }
         // 这次按下已经交给系统移动 / 改大小窗口：松开之前不平移、不算点击
         if self.window_op {
             return;

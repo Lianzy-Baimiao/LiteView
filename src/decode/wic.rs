@@ -83,6 +83,48 @@ pub fn decode(data: &[u8], kind: Kind, opts: &Options) -> Result<Decoded, Error>
     }
 }
 
+/// Scale before converting/copying pixels. No Shell thumbnail cache or embedded JPEG preview.
+pub(super) fn thumbnail(data: &[u8], kind: Kind, bounds: [u32; 2], opts: &Options) -> Result<RgbaImage, Error> {
+    use windows::core::Interface;
+
+    let fac = factory().ok_or(Error::Unsupported)?;
+    let sequence_only = matches!(kind, Kind::Heif | Kind::Avif) && super::sniff::image_sequence_only(data);
+    let codec_error = |e: windows::core::Error| classify(&e, kind, sequence_only);
+    unsafe {
+        let stream = fac.CreateStream().map_err(|_| Error::Unsupported)?;
+        stream.InitializeFromMemory(data).map_err(|_| Error::Unsupported)?;
+        let decoder = fac.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(codec_error)?;
+        let frame = decoder.GetFrame(0).map_err(codec_error)?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h).map_err(codec_error)?;
+        super::check_size(w, h)?;
+        let (tw, th) = super::thumbnail::fit_size(w, h, bounds);
+        let (mut native_w, mut native_h) = (tw, th);
+        let native_scale = matches!(kind, Kind::Raster(image::ImageFormat::Jpeg))
+            && frame.cast::<IWICBitmapSourceTransform>().is_ok_and(|t| t.GetClosestSize(&mut native_w, &mut native_h).is_ok());
+        if native_scale {
+            // The JPEG scaler can ask the codec for a reduced raster. Also cap source pixels;
+            // codec-private allocations (notably progressive JPEG) have no hard WIC allocator cap.
+            let source = opts.check_working(w, h, 4)?;
+            let scaled = opts.check_working(native_w, native_h, 16)?;
+            if source.saturating_add(scaled) > opts.max_alloc {
+                return Err(Error::TooLarge { width: w, height: h });
+            }
+        } else {
+            opts.check_working(w, h, 16)?;
+        }
+        opts.check_working(tw, th, 8)?;
+        // Keeping the scaler immediately after the frame lets WIC use native decoder scaling.
+        let scaler = fac.CreateBitmapScaler().map_err(codec_error)?;
+        scaler.Initialize(&frame, tw, th, WICBitmapInterpolationModeFant).map_err(codec_error)?;
+        let converter = fac.CreateFormatConverter().map_err(codec_error)?;
+        converter.Initialize(&scaler, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).map_err(codec_error)?;
+        let mut pixels = vec![0u8; tw as usize * th as usize * 4];
+        converter.CopyPixels(std::ptr::null(), tw * 4, &mut pixels).map_err(codec_error)?;
+        RgbaImage::from_raw(tw, th, pixels).ok_or_else(|| Error::Corrupt("thumbnail dimensions".into()))
+    }
+}
+
 fn name(container: windows::core::GUID, kind: Kind) -> &'static str {
     match kind {
         Kind::Avif => return "AVIF",

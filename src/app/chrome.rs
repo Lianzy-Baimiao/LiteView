@@ -11,15 +11,15 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::{theme, widgets};
 use crate::viewer::playback::SPEEDS;
 
-const BAR_H: f32 = 44.0;
+pub(super) const BAR_H: f32 = 44.0;
 /// 工具栏距窗口底边
-const BAR_GAP: f32 = 16.0;
+pub(super) const BAR_GAP: f32 = 16.0;
 /// 底部感应区比工具栏（动图时连同播放条）再高出这么多
 const ZONE_MARGIN: f32 = 32.0;
 /// 鼠标离开浮动工具栏的小窗口后过这么久才收起（从图片移过去要经过中间的缝）
 const DOCK_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 /// 工具栏两边至少留这么多（点），窗口再窄就放到下面的小窗口里
-const DOCK_ROOM: f32 = 16.0;
+pub(super) const DOCK_ROOM: f32 = 16.0;
 
 impl App {
     pub(crate) fn chrome(&mut self, ctx: &egui::Context) {
@@ -37,7 +37,7 @@ impl App {
         let canvas = self.canvas;
         let bars = if self.is_animated() { 2.0 } else { 1.0 };
         let zone = BAR_GAP + bars * (BAR_H + 8.0) + ZONE_MARGIN;
-        let near = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|q| canvas.contains(q) && q.y >= canvas.bottom() - zone);
+        let near = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|q| canvas.contains(q) && q.y >= canvas.bottom() - zone) || self.thumbnail_strip_hovered(ctx);
         // 小窗口：鼠标在它上面、它的弹出菜单开着、刚离开图片底部或小窗口不到半秒（中间隔着一条缝）时都不收起
         if self.docked && (near || self.dock_hover) {
             self.dock_seen = Some(std::time::Instant::now());
@@ -46,6 +46,7 @@ impl App {
         // 菜单这时还没画：`ctx.any_popup_open()` 算不上它（见 `popup_open`）
         let show = self.cur.is_some() && !blocked && (near || on_dock || (self.bar_shown && super::popup_open(ctx)));
         self.bar_shown = show;
+        self.thumbnail_strip_ui(ctx, show);
         if self.docked {
             if show {
                 // 鼠标在小窗口上时这个窗口收不到移动，过一会儿再看一次
@@ -152,7 +153,9 @@ impl App {
 
     /// 信息面板给固定的工具栏、播放条留出底部空间，不随鼠标悬停改变高度。
     pub(super) fn info_bottom(&self, full: Rect) -> f32 {
-        if self.docked {
+        if let Some(strip) = self.thumbnail_strip_rect() {
+            strip.top().max(full.top() + 100.0).min(full.bottom())
+        } else if self.docked {
             full.bottom()
         } else {
             let bars = if self.is_animated() { 2.0 } else { 1.0 };
@@ -256,6 +259,14 @@ impl App {
         if del.clicked() {
             self.request_delete(false);
         }
+        let tip = if self.settings.thumbnail_strip { t.thumbnails_off } else { t.thumbnails_on };
+        let mut thumbnails = widgets::icon_button_ex(ui, Icon::Thumbnails, tip, "", true, self.settings.thumbnail_strip, None);
+        if !self.settings.single_instance && self.settings.thumbnail_strip {
+            thumbnails = thumbnails.on_hover_text(t.s_thumbnail_multi_hint);
+        }
+        if thumbnails.clicked() {
+            self.set_thumbnail_strip(!self.settings.thumbnail_strip);
+        }
         if widgets::icon_button_ex(ui, Icon::Info, t.info, "I", has, self.info_open, None).clicked() {
             self.info_open = !self.info_open;
         }
@@ -332,16 +343,21 @@ impl App {
         }
         let pos = ctx.input(|i| i.pointer.hover_pos());
         let r = self.free_rect(ctx);
+        let strip = self.thumbnail_strip_shown_rect();
         let zone = (r.width() * 0.15).clamp(60.0, 160.0);
         let p = theme::palette(ctx);
         for (left, icon, d, tip) in [(true, Icon::Prev, -1, tr().prev), (false, Icon::Next, 1, tr().next)] {
+            let center = pos2(if left { r.left() + 36.0 } else { r.right() - 36.0 }, r.center().y);
+            // 矮窗口里缩略条可能跨过画布中线；不能让翻页按钮盖住可点击的小图。
+            if strip.is_some_and(|strip| strip.intersects(Rect::from_center_size(center, Vec2::splat(40.0)))) {
+                continue;
+            }
             // 在图片信息面板上时不算靠近左边
             let near = pos.is_some_and(|q| q.x >= r.left() && if left { q.x < r.left() + zone } else { q.x > r.right() - zone });
             let a = ctx.animate_bool_with_time(Id::new(("edge", left)), near, 0.15);
             if a <= 0.0 {
                 continue;
             }
-            let center = pos2(if left { r.left() + 36.0 } else { r.right() - 36.0 }, r.center().y);
             Area::new(Id::new(("edge-area", left))).order(Order::Foreground).fixed_pos(center - Vec2::splat(20.0)).interactable(a > 0.5).show(ctx, |ui| {
                 ui.set_opacity(a);
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());

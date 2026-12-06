@@ -19,6 +19,7 @@ mod pacing;
 mod print_ui;
 mod settings_ui;
 mod state;
+mod thumbnails;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -116,6 +117,8 @@ pub struct App {
     /// 在接收别的实例转来的图片（单窗口模式）
     serving: bool,
     pub(crate) loader: Loader,
+    pub(crate) thumbnails: crate::viewer::thumbnails::Thumbnails,
+    pub(crate) thumbnail_ui: thumbnails::StripState,
     pub(crate) folder: Folder,
     pub(crate) cur: Option<Current>,
     pub(crate) view: View,
@@ -145,6 +148,7 @@ pub struct App {
     /// 已经运行的界面帧数（第二帧开始时第一帧已经画到窗口上）
     frames: u32,
     script: crate::devtools::Script,
+    frame_profile: Option<crate::devtools::FrameProfile>,
     pub(crate) ctx: egui::Context,
     /// 浮动工具栏上一帧是否显示（它的弹出菜单开着时不收起）
     pub(crate) bar_shown: bool,
@@ -469,6 +473,8 @@ impl App {
             serving: false,
             settings,
             loader,
+            thumbnails: Default::default(),
+            thumbnail_ui: Default::default(),
             folder: Folder::empty(),
             cur: None,
             view: View::default(),
@@ -494,6 +500,7 @@ impl App {
             first_paint_logged: false,
             frames: 0,
             script: crate::devtools::Script::from_env(),
+            frame_profile: crate::devtools::FrameProfile::from_env(),
             ctx: ctx.clone(),
             bar_shown: false,
             menu_open: false,
@@ -519,7 +526,7 @@ impl App {
             hug_image: None,
             hug_zoom: None,
             docked: false,
-            toolbar_w: [478.0, 600.0, 546.0, 600.0],
+            toolbar_w: [512.0, 600.0, 580.0, 600.0],
             dock_hover: false,
             dock_seen: None,
             dock_popup: false,
@@ -618,6 +625,7 @@ impl App {
                 Notice::EditSaved(done) => self.with_editor(|app, ed| app.edit_saved(ed, *done)),
                 Notice::EditPaste(img) => self.with_editor(|app, ed| app.edit_paste_image(ed, *img)),
                 Notice::Saved(p) => {
+                    self.thumbnails.invalidate(&p);
                     self.loader.forget(&p);
                     self.self_saved.push((p.clone(), Instant::now()));
                     self.show_toast(crate::i18n::tr().saved.to_owned());
@@ -813,6 +821,7 @@ impl App {
 
     /// 一帧界面。hwnd：Windows 的窗口句柄（标题栏颜色、图标、刷新率用）
     pub(crate) fn frame(&mut self, ui: &mut egui::Ui, hwnd: Option<isize>) {
+        let profile_start = self.frame_profile.as_ref().map(|_| Instant::now());
         let ctx = ui.ctx().clone();
         #[cfg(windows)]
         {
@@ -832,6 +841,13 @@ impl App {
         self.sync_frame(&ctx);
         self.start_pending_edit();
         self.start_pending_action();
+        self.thumbnails.set_allowed(self.loader.background_idle() && self.editor.is_none() && !self.modal_open());
+        if !self.settings.thumbnail_strip {
+            self.thumbnails.clear();
+        } else if self.editor.is_some() {
+            self.thumbnails.hide();
+        }
+        self.thumbnails.poll(&ctx);
         if self.editor.is_some() {
             self.edit_frame(ui);
         } else {
@@ -879,11 +895,18 @@ impl App {
             self.window_outline(ui);
         }
         self.script.after_frame(&ctx, self.first_paint_logged, load_state);
+        if let (Some(profile), Some(start)) = (&mut self.frame_profile, profile_start) {
+            profile.record(start);
+        }
         self.pacer.pace(self.settings.frame_cap, || refresh_hz(hwnd));
     }
 
     /// 窗口关闭：存设置
     pub(crate) fn exit(&mut self) {
+        log::debug!("thumbnail stats {:?}", self.thumbnails.stats());
+        if let Some(profile) = &self.frame_profile {
+            profile.write(&self.thumbnails.stats());
+        }
         log::debug!("退出：共画了 {} 帧", self.ctx.cumulative_frame_nr());
         self.save_settings();
     }

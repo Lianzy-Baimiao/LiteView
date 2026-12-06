@@ -10,6 +10,33 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 
+/// Opt-in benchmark data; no sampling, timer or output without LITEVIEW_PROFILE.
+/// Measures app UI updates, excluding the frame limiter and GPU presentation.
+pub(crate) struct FrameProfile {
+    path: std::path::PathBuf,
+    samples: Vec<(f64, f64)>,
+}
+
+impl FrameProfile {
+    pub(crate) fn from_env() -> Option<Self> {
+        std::env::var_os("LITEVIEW_PROFILE").map(|path| Self { path: path.into(), samples: Vec::new() })
+    }
+
+    pub(crate) fn record(&mut self, start: Instant) {
+        if self.samples.len() < 50_000 {
+            let elapsed_us = start.elapsed().as_secs_f64() * 1_000_000.0;
+            self.samples.push((crate::platform::ms_since_process_start(), elapsed_us));
+        }
+    }
+
+    pub(crate) fn write(&self, thumbnails: &crate::viewer::thumbnails::Stats) {
+        let report = serde_json::json!({"samples_ms_us": self.samples, "thumbnails": thumbnails});
+        if let Ok(file) = std::fs::File::create(&self.path) {
+            let _ = serde_json::to_writer(file, &report);
+        }
+    }
+}
+
 /// Opt-in local report for packaged activation tests; no settings or associations are changed.
 pub fn write_diagnostics(path: &std::path::Path) -> std::io::Result<()> {
     let identity = crate::platform::package::identity();

@@ -76,7 +76,7 @@ impl Playback {
             return None;
         }
         let speed = self.speed.max(0.01);
-        let scaled = |d: Duration| d.div_f32(speed);
+        let scaled = |d: Duration| d.div_f64(f64::from(speed));
         let mut due = *self.due.get_or_insert_with(|| now + scaled(delay_of(self.index)));
         let mut steps = 0;
         while now + SLACK >= due {
