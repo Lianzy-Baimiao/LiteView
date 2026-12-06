@@ -1,13 +1,26 @@
 # LiteView 商店提交记录
 
+作者：lianzy
+
 状态：2026-10-18 已核实 LiteView **通过微软认证**，用户随后自行点击“立即发布”。2026-10-22 经用户同意，已从 Microsoft Store 实际安装 **1.0.0.0 / SignatureKind=Store**，确认本机所在市场已能交付；完成测试后已卸载。不重复送审或点击发布，不据此宣称所有市场搜索收录均已完成。IARC 正式证书/ID 仍待独立核对。2026-10-30：1.7.0.0 已上架，CN、US、JP、DE、GB 五个市场都能查到、能搜到，年龄分级已显示（见 1.7.0.0 一节）；IARC 证书编号仍要在 Partner Center 核对。
 
-## 1.14.0.0 更新（2026-12-02 提交认证）
+## 1.15.2.0 更新（2026-12-06 提交认证）
+
+- 包：`LiteView-store-1.15.2.0-x64.msix`，SHA-256 `80a36a1db243ca1fc0c0e0b20c4a27db3a5e423dadb5dfd43ff12a30d00044d8`，来自[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47648294488)的 `Store-submission-x64` artifact。该次四平台构建及 Windows 安装包/MSIX 生命周期验证全部通过。
+- 本地核验身份 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.15.2.0 / x64，未含测试签名。包内 EXE 与公开 Windows 绿色版相同，SHA-256 `544e3aaef40d3bddfbd5656ff1f63e61bef83492dead7173859164b19bf669df`。公开五个下载包的校验清单和 GitHub 附件摘要均已核对。
+- Submission 21（`1152921505702613828`）的新包上传、保存后为 `Validated`，草稿仅保留 1.15.2.0。中英文新增功能已保存并重新读取逐字核对，说明可选缩略图、多窗口性能提示、窗口位置恢复和动图计时改进。
+- 设备仍只选 Windows 10/11 Desktop，未开启逐步推出或强制更新；保留既有 runFullTrust 用途说明和通过认证后立即发布选项。上传时出现既有 runFullTrust 受限能力审核提示，未阻止包验证和提交。
+- 北京时间 2026-12-06 20:52 提交后，Partner Center 显示“正在认证更新”、Submission 21 正在预处理（第 2 步，共 4 步），并注明“产品在通过认证后立即开始发布”。这是成功送审回执，尚未核实 1.15.2.0 已通过认证或上架；不要重复提交或重建草稿。
+- 提交时 Submission 20（1.14.0.0）已在商店上架。包、公开附件、哈希记录和送审回执保存在忽略目录 `dist/release-1.15.2/` 与 `dist/store-1.15.2-submission/`。
+
+## 1.14.0.0 更新（2026-12-02 提交认证，2026-12-06 核实已上架）
+
+- 上架：2026-12-06 提交新版前，Partner Center 显示 Submission 20 已在 Microsoft Store 中，可查看当前已发布产品详情。
 
 - 包：`LiteView-store-1.14.0.0-x64.msix`，SHA-256 `688603c6f351a83f2906a64d3b788c913928f8cc6cb55dadc2416429bfe87012`，取自[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/46828363762)的 `Store-submission-x64` artifact。身份为 `ice.LiteView` / 1.14.0.0 / x64，没有测试签名；包内 EXE 与公开 Windows 绿色版的 SHA-256 同为 `fcfbb6fa7270f176bece400434c9df1449d2add1663b6f842a069c91aa562cb8`。
 - Submission 20（`1152921505702569950`）已保存并送审。保存后草稿只剩新版，状态为 `Validated`；旧包仅从本次提交移除。中英文新增功能保存后逐字读回核对一致（202 / 678 字符）。商店图标随新版 MSIX 同步为山景微调方案。
 - 设备仍只选 Windows 10/11 Desktop，未开启逐步推出或强制更新。提交选项保留原有 runFullTrust 用途说明和“通过认证后立即发布”。
-- Partner Center 已显示「正在认证更新」、Submission 20 正在预处理，以及「产品在通过认证后立即开始发布」。这是送审回执，尚未核实 1.14.0.0 已通过认证或上架。不要重复提交、取消认证或重建草稿。
+- 2026-12-02 提交当时，Partner Center 显示「正在认证更新」、Submission 20 正在预处理，以及「产品在通过认证后立即开始发布」。当时只确认送审；2026-12-06 已核实上架，见上方记录。
 - 证据和包校验记录在忽略目录 `dist/store-1.14.0-submission/` 与 `dist/release-1.14.0/`。
 
 ## 1.13.0.0 更新（2026-11-30 提交认证，2026-12-02 核实已上架）

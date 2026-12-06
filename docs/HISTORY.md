@@ -1,6 +1,19 @@
 # 开发记录（已完成）
 
+作者：lianzy
+
 从 `TODO.md` 移出来的已完成事项，按时间从新到旧。里面的数字和结论都是当时的版本与环境（例如 M0 时 Windows 还用 wgpu，v1.2.0 起改用 Direct3D 11），不代表现状。用户能看到的变化见 [更新日志](CHANGELOG.md) 与各版本的 GitHub Release 说明。
+
+## 2026-12-06 文件夹缩略图与多窗口性能提示（v1.15.2）
+
+- [#10](https://github.com/Lianzy-Baimiao/LiteView/issues/10)：新增默认关闭的文件夹缩略图条，可从设置或底部工具栏开启；鼠标移到底部后滚轮、拖动浏览，点击切图，当前图片高亮。按需解码可见范围，不生成磁盘缩略图缓存。
+- 多窗口和缩略图同时开启时，常规/查看设置、按钮提示和开启提醒说明额外的内存与 CPU 开销；关闭任一项后提示消失。每个窗口独立缓存，缓存预算不代表进程总内存。
+- 修复 Windows 保存窗口位置在所有显示器外时启动不可见的问题，覆盖最大化还原位置；改进动图播放速度换算的计时精度。
+- 本地 release 测试 293 通过、4 忽略，严格全 targets Clippy、资源检查、六组隔离普通启动及恢复验收通过。性能报告保留测量版本、样本和限制，见 [缩略图](ISSUE-10-PERFORMANCE.md) 与[多窗口](ISSUE-10-MULTIWINDOW.md)。
+- [v1.15.2](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.15.2) 于北京时间 20:36 发布为 GitHub Latest，发布提交 `fc92984464235a863bd3639af1c92c56fbe4cf84`。[三平台 CI](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47646637550)与[四平台正式 Release](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47648294488)全部成功，包括 Windows 安装包和 MSIX 安装、启动、升级、卸载验证。早期 v1.15.0 / v1.15.1 标签保留，没有作为正式 Release 发布。
+- 五个公开下载包的 SHA-256 已与校验清单和 GitHub 附件摘要逐项核对；商店包未包含测试签名，包内 EXE 与 Windows 绿色版一致，SHA-256 为 `544e3aaef40d3bddfbd5656ff1f63e61bef83492dead7173859164b19bf669df`。证据在忽略目录 `dist/release-1.15.2/`。
+- 微软商店 1.15.2.0 已于北京时间 20:52 提交认证，Submission 21 显示正在预处理，通过认证后自动发布；提交前已核实 1.14.0.0 上架。详见[商店记录](STORE-LISTING.md)。已在 [Issue #10](https://github.com/Lianzy-Baimiao/LiteView/issues/10#issuecomment-7457719204) 回复开启方式、下载链接与商店审核状态，并以 completed 关闭。
+- 本机 `E:/AI分析/LiteView/dist/LiteView.exe` 已替换为正式绿色版，哈希和版本再次核对通过。旧缩略图测试程序保留为 `LiteView-thumbnail-test-9e4562fd.exe.bak`。
 
 ## 2026-12-02 滚轮模式快捷切换、信息面板与固定工具栏（v1.14.0）
 
