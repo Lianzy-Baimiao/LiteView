@@ -128,7 +128,7 @@ python packaging/measure_thumbnails.py --candidate ../tasks/artifacts/LiteView-t
 
 ## 发布前本地验收：双功能性能提示（2026-12-06）
 
-当时交付至 E:/AI分析/LiteView/dist/LiteView.exe，17366016 字节，SHA256 9e4562fd33457d275ce3b5c6bc05b58cf901b246ca7c2410c8a1a5ed43d09d69。此为版本提升前的本地测试程序，正式 v1.15.1 以 GitHub Release 附件和校验清单为准。
+当时交付至 E:/AI分析/LiteView/dist/LiteView.exe，17366016 字节，SHA256 9e4562fd33457d275ce3b5c6bc05b58cf901b246ca7c2410c8a1a5ed43d09d69。此为版本提升前的本地测试程序，正式 v1.15.2 以 GitHub Release 附件和校验清单为准。
 
 本版新增多窗口与缩略图同时开启时的设置页说明、工具栏悬停说明及启用时轻提示，关闭任一项时移除性能提示。release 库测试 293 通过、0 失败、4 个原有忽略项；严格 Clippy、构建和 Windows 资源检查通过。真实窗口已检查中文、英文及窄窗显示，六种普通启动场景通过。GUI 回放二进制与交付文件 SHA256 一致。
 

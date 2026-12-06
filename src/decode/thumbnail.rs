@@ -308,11 +308,13 @@ mod tests {
     #[test]
     fn heic_container_rotation_is_not_applied_twice() {
         let data = include_bytes!("../../tests/fixtures/rotated.heic");
-        let image = match decode_bytes(data, "heic", [100, 150], &options()) {
-            Ok(image) => image,
-            Err(Error::MissingCodec(_) | Error::Unsupported) => return,
-            Err(error) => panic!("HEIC thumbnail failed: {error:?}"),
-        };
+        // HEIF/HEVC is an optional system dependency. Probe it through the existing full-image
+        // decoder: once that succeeds, every thumbnail error must fail this regression.
+        if let Err(error) = super::super::decode_bytes(data, "heic", &Options { pyramid: false, ..options() }) {
+            eprintln!("skipped: system HEIC baseline decode unavailable: {error:?}");
+            return;
+        }
+        let image = decode_bytes(data, "heic", [100, 150], &options()).expect("HEIC thumbnail after successful system decode");
         assert_eq!(image.dimensions(), (100, 150));
         let red = image.get_pixel(85, 15).0;
         let blue = image.get_pixel(85, 135).0;
