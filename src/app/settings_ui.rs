@@ -547,6 +547,9 @@ mod tests {
             let ctx = egui::Context::default();
             let settings = Settings { ask_default_app: false, ..Default::default() };
             let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+            // This UI-only test must not claim the process-wide instance marker, which lives until exit.
+            // The app integration test separately verifies claiming it and receiving the next image.
+            app.serving = true;
             // Both enable orders, disabling either option, and an unrelated edit while both remain enabled.
             for (single, thumbnails) in [(true, false), (false, false), (false, true), (false, true), (true, true), (false, true), (false, false)] {
                 let before = app.settings.clone();

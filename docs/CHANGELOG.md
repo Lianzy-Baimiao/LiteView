@@ -2,7 +2,7 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
-## [v1.15.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.15.0)（2026-12-06）
+## [v1.15.1](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.15.1)（2026-12-06）
 
 作者：lianzy
 
