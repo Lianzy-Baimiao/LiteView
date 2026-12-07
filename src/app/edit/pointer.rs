@@ -72,7 +72,7 @@ impl App {
                         PointerButton::Middle => ed.drag = Some(Drag::Pan),
                         PointerButton::Primary if space => ed.drag = Some(Drag::Pan),
                         PointerButton::Primary => self.press(ed, p, pos, false),
-                        PointerButton::Secondary if !matches!(ed.tool, Tool::Select | Tool::Redact) => self.press(ed, p, pos, true),
+                        PointerButton::Secondary if !matches!(ed.tool, Tool::Select | Tool::Crop | Tool::Redact) => self.press(ed, p, pos, true),
                         _ => {}
                     }
                 }
@@ -97,6 +97,7 @@ impl App {
     /// 按下：screen 是屏幕坐标（判断控制点用），secondary = 右键（用辅色画）
     fn press(&mut self, ed: &mut Editor, p: Pos2, screen: Pos2, secondary: bool) {
         match ed.tool {
+            Tool::Crop => self.crop_press(ed, p, screen),
             Tool::Select => {
                 if let Some(f) = &ed.floating {
                     let sr = Rect::from_min_max(self.image_to_screen(ed, f.rect.min), self.image_to_screen(ed, f.rect.max));
@@ -171,6 +172,10 @@ impl App {
     }
     fn drag_to(&mut self, ed: &mut Editor, p: Pos2, shift: bool) {
         let (w, h) = (ed.doc.width(), ed.doc.height());
+        if matches!(ed.drag, Some(Drag::Crop { .. })) {
+            self.crop_drag(ed, p, shift);
+            return;
+        }
         if matches!(ed.drag, Some(Drag::Shape(_) | Drag::ShapeEdit { .. })) {
             self.shape_drag(ed, p, shift);
             return;
@@ -206,7 +211,7 @@ impl App {
                     ed.doc.mark(part);
                 }
             }
-            Some(Drag::Shape(_) | Drag::ShapeEdit { .. } | Drag::TextMove { .. } | Drag::TextWidth { .. } | Drag::Pan) | None => {}
+            Some(Drag::Crop { .. } | Drag::Shape(_) | Drag::ShapeEdit { .. } | Drag::TextMove { .. } | Drag::TextWidth { .. } | Drag::Pan) | None => {}
         }
     }
 

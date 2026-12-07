@@ -5,6 +5,9 @@
 mod bars;
 mod canvas;
 mod colors;
+mod crop;
+#[cfg(test)]
+mod crop_tests;
 mod dialogs;
 mod keys;
 mod ops;
@@ -32,6 +35,7 @@ pub(crate) use save::{SaveDone, SaveThen};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tool {
     Select,
+    Crop,
     Pencil,
     Brush,
     Eraser,
@@ -53,6 +57,8 @@ pub(crate) struct Floating {
 }
 
 pub(crate) enum Drag {
+    /// 裁剪预览只移动边界，保留按下前的框供 Esc 恢复。
+    Crop { from: IRect, action: crop::CropAction },
     /// 拖出新选区：起点（图片像素）
     Select(egui::Pos2),
     /// 移动浮动选区：按下时的鼠标位置与选区位置
@@ -113,6 +119,9 @@ pub(crate) struct Editor {
     /// 取色后回到的工具
     pub prev_tool: Tool,
     pub sel: Option<IRect>,
+    pub crop: Option<crop::Crop>,
+    /// 本次编辑选定的裁剪比例；应用、取消及切换工具后仍保留。
+    pub crop_ratio: crate::editor::crop::Ratio,
     pub floating: Option<Floating>,
     pub drag: Option<Drag>,
     pub src: Source,
@@ -153,6 +162,8 @@ impl Editor {
             tool,
             prev_tool: tool,
             sel: None,
+            crop: (tool == Tool::Crop).then_some(crop::Crop { rect: IRect::full(dims.0, dims.1) }),
+            crop_ratio: crate::editor::crop::Ratio::Original,
             floating: None,
             drag: None,
             src,

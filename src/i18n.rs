@@ -276,6 +276,13 @@ strings! {
     redo: "重做", "Redo";
     t_select: "选择", "Select";
     t_crop: "裁剪到选区", "Crop to selection";
+    t_crop_tool: "裁剪", "Crop";
+    crop_ratio: "裁剪比例", "Crop ratio";
+    crop_free: "自由", "Free";
+    crop_original: "原图比例", "Original";
+    crop_apply: "应用裁剪", "Apply crop";
+    crop_cancel: "取消裁剪", "Cancel crop";
+    crop_hint: "拖动四角调整范围，框内拖动可移动", "Drag corners to resize; drag inside to move";
     t_resize: "调整大小", "Resize";
     t_rotate: "旋转 / 翻转", "Rotate / flip";
     rotate_180: "旋转 180°", "Rotate 180°";

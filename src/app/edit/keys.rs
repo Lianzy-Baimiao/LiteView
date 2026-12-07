@@ -15,6 +15,10 @@ impl App {
         if self.dialog.is_some() || self.settings_page.is_some() || self.printing() || ed.resize.is_some() || ed.save_options.is_some() || ed.saving {
             return;
         }
+        // 工具栏菜单接收 Enter / Esc / 方向键；关闭菜单的那一帧也不触发裁剪动作。
+        if ed.crop.is_some() && (ed.popup_was_open || ctx.any_popup_open()) {
+            return;
+        }
         // 文本框（文字工具、颜色 HEX、调整大小的数字）里输入时，单键快捷键与撤销、全选、删除都交给文本框
         let typing = ctx.egui_wants_keyboard_input() || ed.text.is_some();
         let (cmd, shift, none) = (Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::NONE);
@@ -93,6 +97,10 @@ impl App {
         if typing {
             return;
         }
+        if ed.crop.is_some() && !ctx.any_popup_open() && k(none, Key::Enter) {
+            self.apply_crop(ed);
+            return;
+        }
         if k(cmd, Key::A) {
             self.edit_select_all(ed);
         }
@@ -107,6 +115,7 @@ impl App {
         }
         for (key, tool) in [
             (Key::S, Tool::Select),
+            (Key::C, Tool::Crop),
             (Key::P, Tool::Pencil),
             (Key::B, Tool::Brush),
             (Key::E, Tool::Eraser),
@@ -119,9 +128,6 @@ impl App {
             if k(none, key) {
                 self.switch_tool(ed, tool);
             }
-        }
-        if k(none, Key::C) {
-            self.edit_crop(ed);
         }
         if k(none, Key::OpenBracket) {
             self.adjust_size(ed, false);
@@ -144,6 +150,9 @@ impl App {
             if let Some(f) = &mut ed.floating {
                 f.rect = f.rect.translate(d * step);
             }
+            if let Some(crop) = &mut ed.crop {
+                crop.rect = crate::editor::crop::translate(crop.rect, (d.x * step, d.y * step), ed.doc.width(), ed.doc.height());
+            }
         }
     }
 
@@ -151,6 +160,11 @@ impl App {
     fn edit_escape(&mut self, ctx: &egui::Context, ed: &mut Editor) {
         if let Some(d) = ed.drag.take() {
             match d {
+                Drag::Crop { from, .. } => {
+                    if let Some(crop) = &mut ed.crop {
+                        crop.rect = from;
+                    }
+                }
                 Drag::Stroke(s) | Drag::RedactRect(_, s) => {
                     let r = s.cancel(ed.doc.image_mut());
                     ed.doc.mark(r);
@@ -182,6 +196,8 @@ impl App {
                 }
                 Drag::Select(_) | Drag::Pan => {}
             }
+        } else if ed.crop.is_some() {
+            self.cancel_crop(ed);
         } else if ed.floating.is_some() || ed.shape.is_some() || ed.text.is_some() {
             self.edit_finalize(ed);
         } else if ed.sel.is_some() {

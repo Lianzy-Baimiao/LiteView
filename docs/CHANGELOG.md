@@ -2,6 +2,14 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.16.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.16.0)（2026-12-07）
+
+作者：lianzy
+
+- 进入编辑即可看到原图比例、1:1、3:4、4:3、16:9、9:16 和自由裁剪，点击比例直接出现裁剪框；窄窗口自动换行。切换或重选比例时，按整张图片重新生成最大居中范围。
+- 裁剪按钮或 C 默认保持原图比例，并记住本次编辑选择的比例。拖动四角等比例调整范围，拖动框内移动位置；显式选择“自由”可独立调整宽高（整数像素会有取整误差）。
+- Enter 或“应用裁剪”确认，Esc 或“取消裁剪”放弃预览；确认后的裁剪可撤销、重做。保存或“完成”会先应用当前裁剪框，原有 Ctrl+Shift+X 裁剪到选区继续可用（Issue #11）。
+
 ## [v1.15.2](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.15.2)（2026-12-06）
 
 作者：lianzy

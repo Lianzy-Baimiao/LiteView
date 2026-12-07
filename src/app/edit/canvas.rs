@@ -79,6 +79,7 @@ impl App {
         self.edit_wheel(&ctx, &resp, size);
         self.edit_pointer(&ctx, &resp, ed);
         self.edit_overlay(&ctx, ui.painter(), ed);
+        self.crop_overlay(ui.painter(), ed);
         self.edit_cursor(&ctx, &resp, ed);
         if matches!(ed.tool, Tool::Select | Tool::Redact) && ed.drag.is_none() {
             resp.context_menu(|ui| self.edit_menu(ui, ed));
@@ -187,6 +188,8 @@ impl App {
         }
         let pos = ctx.input(|i| i.pointer.hover_pos()).unwrap_or_default();
         let icon = match &ed.drag {
+            Some(Drag::Crop { action: super::crop::CropAction::Corner(index), .. }) => handle_cursor(*index),
+            Some(Drag::Crop { action: super::crop::CropAction::Move(_), .. }) => CursorIcon::Move,
             Some(Drag::Pan) => CursorIcon::Grabbing,
             Some(Drag::Move { .. }) => CursorIcon::Move,
             Some(Drag::Handle { index, .. }) => handle_cursor(*index),
@@ -201,6 +204,7 @@ impl App {
                 None => CursorIcon::Crosshair,
             },
             _ => match ed.tool {
+                Tool::Crop => self.crop_cursor(ed, pos),
                 Tool::Select => {
                     let float = ed.floating.as_ref().map(|f| f.rect).or(ed.sel.map(super::ops::irect_to_rect));
                     match float {

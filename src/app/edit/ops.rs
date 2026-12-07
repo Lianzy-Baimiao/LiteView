@@ -124,6 +124,7 @@ impl App {
     }
 
     fn after_history(&mut self, ed: &mut Editor) {
+        self.cancel_crop(ed);
         let full = ed.doc.full();
         ed.sel = ed.sel.map(|s| s.intersect(&full)).filter(|s| !s.is_empty());
     }
@@ -185,6 +186,7 @@ impl App {
 
     /// 放下粘贴的图：at_origin 时放在左上角，否则放在看得见的区域中间
     pub(crate) fn place_floating(&mut self, ed: &mut Editor, image: Arc<RgbaImage>, at_origin: bool) {
+        self.cancel_crop(ed);
         let (w, h) = (image.width() as f32, image.height() as f32);
         let (dw, dh) = (ed.doc.width() as f32, ed.doc.height() as f32);
         let min = if at_origin {
@@ -212,13 +214,23 @@ impl App {
 
     /// 裁剪到选区（Ctrl+Shift+X）：保持选区在屏幕上的位置
     pub(crate) fn edit_crop(&mut self, ed: &mut Editor) {
+        if ed.crop.is_some() {
+            self.apply_crop(ed);
+            return;
+        }
         self.edit_finalize(ed);
         let Some(r) = ed.sel.take() else {
             self.show_toast(tr().need_selection);
             self.switch_tool(ed, Tool::Select);
             return;
         };
-        if r == ed.doc.full() {
+        self.crop_to_rect(ed, r);
+    }
+
+    /// 只提取原像素，不做重采样；独立裁剪框与裁剪到选区共享同一历史操作。
+    pub(crate) fn crop_to_rect(&mut self, ed: &mut Editor, r: IRect) {
+        let r = r.intersect(&ed.doc.full());
+        if r.is_empty() || r == ed.doc.full() {
             return;
         }
         let k = self.view.zoom / self.ctx.pixels_per_point();
@@ -230,6 +242,7 @@ impl App {
 
     /// 调整大小（高质量重采样）
     pub(crate) fn edit_resize(&mut self, ed: &mut Editor, w: u32, h: u32) {
+        self.cancel_crop(ed);
         self.edit_finalize(ed);
         let (w, h) = (w.clamp(1, crate::decode::MAX_SIDE), h.clamp(1, crate::decode::MAX_SIDE));
         if (w, h) == (ed.doc.width(), ed.doc.height()) {
@@ -241,6 +254,7 @@ impl App {
     }
 
     pub(crate) fn edit_transform(&mut self, ed: &mut Editor, x: Xform) {
+        self.cancel_crop(ed);
         self.edit_finalize(ed);
         let src = &ed.doc.image;
         let img = match x {
@@ -258,6 +272,11 @@ impl App {
         if ed.tool == tool {
             return;
         }
+        if tool == Tool::Crop {
+            self.begin_crop(ed);
+            return;
+        }
+        self.cancel_crop(ed);
         self.edit_finalize(ed);
         if tool != Tool::Select {
             ed.sel = None;
@@ -273,6 +292,7 @@ impl App {
     }
 
     pub(crate) fn edit_select_all(&mut self, ed: &mut Editor) {
+        self.cancel_crop(ed);
         self.edit_finalize(ed);
         ed.tool = Tool::Select;
         ed.sel = Some(ed.doc.full());

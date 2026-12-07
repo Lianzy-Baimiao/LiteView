@@ -35,9 +35,7 @@ impl App {
             }
         };
         tool(self, ui, ed, Icon::Select, t.t_select, "S", Tool::Select);
-        if widgets::icon_button(ui, Icon::Crop, t.t_crop, &format!("C  {c}Shift+X"), on).clicked() {
-            self.edit_crop(ed);
-        }
+        tool(self, ui, ed, Icon::Crop, t.t_crop_tool, "C", Tool::Crop);
         if widgets::icon_button(ui, Icon::Resize, t.t_resize, &format!("{c}W"), on).clicked() {
             self.open_resize(ed);
         }
@@ -121,6 +119,7 @@ impl App {
             }
             if ui.button(t.copy_and_exit).clicked() {
                 ui.close();
+                self.apply_crop(ed);
                 self.edit_finalize(ed);
                 self.edit_copy_all(ed);
                 ed.leave = true;

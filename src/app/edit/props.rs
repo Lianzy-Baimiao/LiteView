@@ -37,6 +37,7 @@ impl App {
         let t = tr();
         let p = theme::palette(ui.ctx());
         match ed.tool {
+            Tool::Crop | Tool::Select => self.crop_props(ui, ed),
             Tool::Redact => {
                 let (block, blur, smear, size) = ed.redact_params(&self.settings);
                 let s = &mut self.settings;
@@ -55,16 +56,6 @@ impl App {
                 };
                 if slider_row(ui, t.p_level, &mut v, 8, 128, false, "") {
                     *slot = Some(v);
-                }
-            }
-            Tool::Select => {
-                ui.label(RichText::new(t.p_select_hint).color(p.text_weak).size(13.0));
-                ui.add_space(12.0);
-                if ui.link(t.p_select_all).clicked() {
-                    self.edit_select_all(ed);
-                }
-                if ed.sel.is_some() && ui.link(t.t_crop).clicked() {
-                    self.edit_crop(ed);
                 }
             }
             Tool::Pencil => {
@@ -108,7 +99,9 @@ impl App {
         if let Some(c) = ed.cursor.filter(|c| c.x >= 0.0 && c.y >= 0.0 && c.x < w as f32 && c.y < h as f32) {
             txt(ui, format!("{}, {} px", c.x.floor(), c.y.floor()));
         }
-        let sel = ed.floating.as_ref().map(|f| (f.rect.width().round() as u32, f.rect.height().round() as u32)).or(ed.sel.map(|s| (s.width(), s.height())));
+        let sel = ed.crop.as_ref().map(|c| (c.rect.width(), c.rect.height()))
+            .or_else(|| ed.floating.as_ref().map(|f| (f.rect.width().round() as u32, f.rect.height().round() as u32)))
+            .or(ed.sel.map(|s| (s.width(), s.height())));
         if let Some((sw, sh)) = sel {
             txt(ui, fill(t.st_sel, &[&sw, &sh]));
         }

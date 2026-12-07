@@ -4,6 +4,7 @@
 //! - `ops`：裁剪、调整大小、旋转翻转、填充、贴图、颜料桶
 //! - `resample`：多线程的高质量缩放（可只重算一块区域，结果与整张重算完全一致）
 
+pub(crate) mod crop;
 pub mod history;
 pub mod ops;
 pub mod resample;

@@ -101,12 +101,19 @@ impl App {
         egui::Panel::top("edit-toolbar").exact_size(48.0).resizable(false).frame(bar).show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.edit_toolbar(ui, &mut ed));
         });
-        egui::Panel::top("edit-props").exact_size(40.0).resizable(false).frame(bar).show(ui, |ui| {
-            // 窗口窄时属性栏可以横向滚动（滚轮 / 拖动），不显示滚动条
-            egui::ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-                ui.set_min_height(40.0);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.edit_props(ui, &mut ed));
-            });
+        let presets = matches!(ed.tool, Tool::Select | Tool::Crop);
+        let props = egui::Panel::top("edit-props").resizable(false).frame(bar);
+        let props = if presets { props.min_size(72.0) } else { props.exact_size(40.0) };
+        props.show(ui, |ui| {
+            if presets {
+                // 比例在普通编辑入口直接呈现，窄窗换行而不隐藏常用项。
+                self.edit_props(ui, &mut ed);
+            } else {
+                egui::ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                    ui.set_min_height(40.0);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.edit_props(ui, &mut ed));
+                });
+            }
         });
         egui::Panel::bottom("edit-status").exact_size(28.0).resizable(false).frame(bar).show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.edit_status(ui, &mut ed));

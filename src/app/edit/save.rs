@@ -57,6 +57,7 @@ impl App {
         if ed.saving {
             return;
         }
+        self.apply_crop(ed);
         self.edit_finalize(ed);
         if !ed.modified() && !ed.src.clipboard {
             if then == SaveThen::Exit {
@@ -84,6 +85,7 @@ impl App {
         if ed.saving {
             return;
         }
+        self.apply_crop(ed);
         self.edit_finalize(ed);
         let stem = if ed.src.clipboard { "image".to_owned() } else { ed.src.path.file_stem().map_or("image".into(), |s| s.to_string_lossy().into_owned()) };
         let first = Format::from_path(&ed.src.path).filter(|_| !ed.src.clipboard && writable(ed.src.format)).unwrap_or(Format::Png);
