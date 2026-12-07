@@ -4,6 +4,16 @@
 
 从 `TODO.md` 移出来的已完成事项，按时间从新到旧。里面的数字和结论都是当时的版本与环境（例如 M0 时 Windows 还用 wgpu，v1.2.0 起改用 Direct3D 11），不代表现状。用户能看到的变化见 [更新日志](CHANGELOG.md) 与各版本的 GitHub Release 说明。
 
+## 2026-12-07 常用比例裁剪（v1.16.0）
+
+- [#11](https://github.com/Lianzy-Baimiao/LiteView/issues/11)：进入编辑即可看到原图比例、1:1、3:4、4:3、16:9、9:16 和自由裁剪；窄窗口自动换行。点击比例直接进入裁剪，切换或重选比例按当前整张图片生成最大居中范围。
+- 默认原图比例，四角拖动保持所选比例，框内拖动移动范围；只有显式选择“自由”才解除约束。本次编辑记住比例。预览不复制或重采样图片，应用后可撤销、重做；保存和“完成”先应用当前裁剪框。
+- 本地静态 CRT release 库测试 313 通过、4 个原有忽略项，严格全 targets Clippy、资源、许可证清单及绿色版打包通过；Python 打包测试 35 通过、8 跳过。新增裁剪测试 20 项，覆盖 6 项几何与 14 项编辑器交互。实际窗口验证与已知边界见[裁剪验收记录](ISSUE-11-VALIDATION.md)。
+- [三平台 CI](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47800943785)成功后推送标签；[四平台 Release](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47802928962)和发布任务全部成功，包括 Windows 安装包/MSIX 的安装、启动、升级和卸载。[v1.16.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.16.0)于北京时间 19:00:14 发布，标签提交 `a9569d23aef9cf0eeb6b8090de1cb4d64a021f88`。
+- 五个公开下载包的 SHA-256 与 GitHub digest、校验清单一致；商店未签名 MSIX 身份和版本正确，包内 EXE 与公开绿色版一致。官方 EXE SHA-256 `c84f35e98d5336d4667f7b7848309bf3e0c730548696a5f8e8e3ccca512a6e4d`，重新执行四组裁剪真实回放和六组普通启动/最小化恢复均通过。
+- 微软商店 1.16.0.0 已提交认证，Submission 22 进入预处理，通过认证后自动发布；提交前确认 1.15.2.0 已上架。详见[商店记录](STORE-LISTING.md)。已[回复 Issue #11](https://github.com/Lianzy-Baimiao/LiteView/issues/11#issuecomment-7480175436)并以 completed 关闭。
+- 本机 `E:/AI分析/LiteView/dist/LiteView.exe` 已更新为正式 1.16.0，版本及哈希核验通过；旧 1.15.2 保存在 `LiteView-v1.15.2-544e3aae.exe.bak`，裁剪候选另行保留。
+
 ## 2026-12-06 文件夹缩略图与多窗口性能提示（v1.15.2）
 
 - [#10](https://github.com/Lianzy-Baimiao/LiteView/issues/10)：新增默认关闭的文件夹缩略图条，可从设置或底部工具栏开启；鼠标移到底部后滚轮、拖动浏览，点击切图，当前图片高亮。按需解码可见范围，不生成磁盘缩略图缓存。

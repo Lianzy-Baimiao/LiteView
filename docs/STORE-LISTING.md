@@ -4,13 +4,24 @@
 
 状态：2026-10-18 已核实 LiteView **通过微软认证**，用户随后自行点击“立即发布”。2026-10-22 经用户同意，已从 Microsoft Store 实际安装 **1.0.0.0 / SignatureKind=Store**，确认本机所在市场已能交付；完成测试后已卸载。不重复送审或点击发布，不据此宣称所有市场搜索收录均已完成。IARC 正式证书/ID 仍待独立核对。2026-10-30：1.7.0.0 已上架，CN、US、JP、DE、GB 五个市场都能查到、能搜到，年龄分级已显示（见 1.7.0.0 一节）；IARC 证书编号仍要在 Partner Center 核对。
 
-## 1.15.2.0 更新（2026-12-06 提交认证）
+## 1.16.0.0 更新（2026-12-07 提交认证）
+
+- 包：`LiteView-store-1.16.0.0-x64.msix`，SHA-256 `7a612e505600e7fb5d24f90ab67e752b6598a33965d3d356e81d79d0c82021e1`，来自[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47802928962)的 `Store-submission-x64` artifact。四平台发布检查以及 Windows 安装包、MSIX 生命周期均已通过。
+- 核验身份为 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.16.0.0 / x64，未包含测试签名。包内 EXE 与公开 Windows 绿色版完全一致，SHA-256 `c84f35e98d5336d4667f7b7848309bf3e0c730548696a5f8e8e3ccca512a6e4d`。全部公开附件的大小、GitHub digest 和 SHA256SUMS 已核对。
+- Submission 22（`1152921505702623453`）已上传、保存新版，显示 `Validated`；旧 1.15.2.0 由后台在保存时从本次草稿移除。中英文“此版本的新增功能”分别 204 / 631 字符，保存后重新读取核对一致，说明直接展示比例、拖动锁定比例及按整图重设裁剪范围。
+- 设备仍只选 Windows 10/11 Desktop，未开启逐步推出或强制更新。沿用既有 runFullTrust 说明和通过认证后立即发布设置；包验证出现既有受限能力审核提示，未阻止验证和提交。
+- 2026-12-07 已提交认证，提交后 Partner Center 显示“正在认证更新”、Submission 22 正在预处理（第 2 步，共 4 步），并注明“产品在通过认证后立即开始发布”。北京时间 19:11 保存回执；这是成功送审记录，尚未核实 1.16.0.0 已通过认证或上架。
+- 提交前已核实 Submission 21（1.15.2.0）上架。包与校验记录保存在忽略目录 `dist/release-1.16.0/`，送审回执为 `dist/store-1.16.0-submission/submission-receipt.json`。此提交已进入认证，不要重复上传、取消认证或重建 Submission 22。
+
+## 1.15.2.0 更新（2026-12-06 提交认证，2026-12-07 核实已上架）
+
+- 上架：2026-12-07 提交新版前，Partner Center 显示 Submission 21 已在 Microsoft Store 中，并提示“你的最新产品现已在 Microsoft Store 上架”。
 
 - 包：`LiteView-store-1.15.2.0-x64.msix`，SHA-256 `80a36a1db243ca1fc0c0e0b20c4a27db3a5e423dadb5dfd43ff12a30d00044d8`，来自[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47648294488)的 `Store-submission-x64` artifact。该次四平台构建及 Windows 安装包/MSIX 生命周期验证全部通过。
 - 本地核验身份 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.15.2.0 / x64，未含测试签名。包内 EXE 与公开 Windows 绿色版相同，SHA-256 `544e3aaef40d3bddfbd5656ff1f63e61bef83492dead7173859164b19bf669df`。公开五个下载包的校验清单和 GitHub 附件摘要均已核对。
 - Submission 21（`1152921505702613828`）的新包上传、保存后为 `Validated`，草稿仅保留 1.15.2.0。中英文新增功能已保存并重新读取逐字核对，说明可选缩略图、多窗口性能提示、窗口位置恢复和动图计时改进。
 - 设备仍只选 Windows 10/11 Desktop，未开启逐步推出或强制更新；保留既有 runFullTrust 用途说明和通过认证后立即发布选项。上传时出现既有 runFullTrust 受限能力审核提示，未阻止包验证和提交。
-- 北京时间 2026-12-06 20:52 提交后，Partner Center 显示“正在认证更新”、Submission 21 正在预处理（第 2 步，共 4 步），并注明“产品在通过认证后立即开始发布”。这是成功送审回执，尚未核实 1.15.2.0 已通过认证或上架；不要重复提交或重建草稿。
+- 北京时间 2026-12-06 20:52 提交后，Partner Center 显示“正在认证更新”、Submission 21 正在预处理（第 2 步，共 4 步），并注明“产品在通过认证后立即开始发布”。这是当时的成功送审回执；2026-12-07 已核实上架，见上方记录。
 - 提交时 Submission 20（1.14.0.0）已在商店上架。包、公开附件、哈希记录和送审回执保存在忽略目录 `dist/release-1.15.2/` 与 `dist/store-1.15.2-submission/`。
 
 ## 1.14.0.0 更新（2026-12-02 提交认证，2026-12-06 核实已上架）

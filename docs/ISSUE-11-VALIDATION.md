@@ -53,6 +53,18 @@
 
 上述本地候选路径为 `../../dist/LiteView-issue-11.exe`，SHA-256 为 `ed08a6a4d49e3fc803bcf8b25632cfbbf9985a3937ce24d3c172120674b2b0fe`，与实际窗口回放程序一致。交付回执为 `../../tasks/issue-11-feedback-delivery.json`。候选验收阶段版本号沿用 1.15.2，当时未发布、评论或关闭 GitHub Issue，普通发布程序保留原版本。用户验收后已授权发布 v1.16.0 / 商店 1.16.0.0，正式发布产物另行记录，不以候选哈希冒充官方包。
 
+## 正式发布验收（2026-12-07）
+
+用户验收后发布 v1.16.0，提交及标签指向 `a9569d23aef9cf0eeb6b8090de1cb4d64a021f88`。提升版本后重新完成本地发布门禁：313 项 release 库测试通过、4 项原有忽略，严格 Clippy、release 构建、Windows 资源和许可证清单通过；Python 打包测试 35 通过、8 跳过，绿色版打包成功。
+
+[三平台 CI](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47800943785)全部成功后推送标签，[正式 Release](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47802928962)的 Windows x64、Linux x64、macOS arm64/x64、许可证和发布任务全部成功。Windows 安装包和 MSIX 生命周期门禁通过；[v1.16.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.16.0)于北京时间 19:00:14 发布。
+
+下载后核对所有公开附件大小、GitHub digest、SHA256SUMS，核对商店 MSIX 的身份、1.16.0.0 版本、x64 架构及不含测试签名。官方 EXE 的 SHA-256 为 `c84f35e98d5336d4667f7b7848309bf3e0c730548696a5f8e8e3ccca512a6e4d`，与商店包内 EXE 完全相同；MSIX SHA-256 为 `7a612e505600e7fb5d24f90ab67e752b6598a33965d3d356e81d79d0c82021e1`。证据为忽略目录 `../dist/release-1.16.0/verified-artifacts.json`。
+
+使用下载的官方 EXE 再次完成上述四种裁剪回放，结果依次为 500×312、400×400、640×360、400×400，保存像素均等于原图对应区域；六种普通启动及最小化恢复全部通过。结果为 `../../tasks/release-1.16-official-crop/results.json` 和 `../../tasks/release-1.16-official-startup/results.json`，与官方 EXE 哈希绑定。本机正式程序已更新为该文件，旧程序备份保留。
+
+微软商店 Submission 22（`1152921505702623453`）已上传并验证 1.16.0.0，保存中英文新增功能后提交认证；回执显示预处理第 2/4 步，认证通过后自动发布，不代表已经上架。详见[商店提交记录](STORE-LISTING.md)。[Issue #11 的发布回复](https://github.com/Lianzy-Baimiao/LiteView/issues/11#issuecomment-7480175436)已核对正文，Issue 以 completed 关闭。
+
 ## 复验命令
 
 在 source 目录把 Rust 工具链加入 PATH，并设置 `RUSTFLAGS=-C target-feature=+crt-static`：
