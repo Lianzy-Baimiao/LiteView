@@ -48,6 +48,24 @@ fn source_limit_applies_to_memory_and_file_inputs() {
 }
 
 #[test]
+fn oversized_webm_stops_at_the_header_and_other_images_keep_their_prefix() {
+    let size = webm::MAX_FILE as u64 + 1;
+    let webm = include_bytes!("../../tests/fixtures/alpha.webm");
+    let mut input = std::io::Cursor::new(webm);
+    let error = read_image_source(&mut input, size, size).unwrap_err();
+    assert_eq!(input.position(), webm::HEADER_LEN as u64);
+    #[cfg(windows)]
+    assert!(matches!(error, Error::TooLarge { .. }));
+    #[cfg(not(windows))]
+    assert!(matches!(error, Error::Unsupported));
+    let png = include_bytes!("../../tests/fixtures/poster.png");
+    let bytes = read_image_source(&png[..], size, size).unwrap();
+    assert_eq!(bytes, png.as_slice());
+    assert!(decode_bytes(&bytes, "webm", &Options::default()).is_ok());
+    assert!(matches!(read_image_source(&png[..], 1, 8), Err(Error::TooLarge { .. })));
+}
+
+#[test]
 fn fallback_does_not_run_after_resource_rejection() {
     let result = fallback(Err(Error::TooLarge { width: 9, height: 8 }), || panic!("budget bypass"));
     assert!(matches!(result, Err(Error::TooLarge { width: 9, height: 8 })));

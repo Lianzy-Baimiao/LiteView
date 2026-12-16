@@ -365,12 +365,9 @@ pub fn each_frame(w: &Webm, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Resu
     Ok(())
 }
 
-/// 这么大以上的 WebM 当视频，不打开：看图时整个文件要读进内存，翻文件夹时还会预读
-const MAX_FILE: usize = 64 << 20;
-
 /// 整个解码：先解进缓存（放不下时后面的边播边解），只有一帧时当静态图
 pub fn decode(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
-    if data.len() > MAX_FILE {
+    if data.len() > super::webm::MAX_FILE {
         return Err(Error::TooLarge { width: 0, height: 0 });
     }
     let w = super::webm::parse(data)?;

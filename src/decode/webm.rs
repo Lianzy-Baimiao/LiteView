@@ -5,6 +5,10 @@ use std::time::Duration;
 
 use super::Error;
 
+/// WebM 限制整份源文件，预读和直接打开共用这个上限。
+pub(super) const MAX_FILE: usize = 64 << 20;
+pub(super) const HEADER_LEN: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Codec {
     Vp8,
@@ -58,7 +62,7 @@ impl Webm<'_> {
 /// 文件头是 EBML、文档类型是 webm / matroska
 pub fn is_webm(data: &[u8]) -> bool {
     data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) && {
-        let head = &data[..data.len().min(64)];
+        let head = &data[..data.len().min(HEADER_LEN)];
         head.windows(4).any(|w| w == b"webm") || head.windows(8).any(|w| w == b"matroska")
     }
 }

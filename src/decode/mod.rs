@@ -257,16 +257,36 @@ pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decode
 pub fn decode_file(path: &Path, opts: &Options) -> Result<Decoded, Error> {
     let file = std::fs::File::open(path).map_err(io_error)?;
     let size = file.metadata().map_err(io_error)?.len();
-    if size > opts.max_source {
-        return Err(Error::TooLarge { width: 0, height: 0 });
-    }
-    // Bound the read as well as metadata: a file can grow while it is open.
-    let mut data = Vec::new();
-    data.try_reserve_exact(usize::try_from(size).map_err(|_| Error::TooLarge { width: 0, height: 0 })?)
-        .map_err(|_| Error::TooLarge { width: 0, height: 0 })?;
-    file.take(opts.max_source.saturating_add(1)).read_to_end(&mut data).map_err(io_error)?;
+    let data = read_image_source(file, size, opts.max_source)?;
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     decode_bytes(&data, &ext, opts)
+}
+
+fn read_image_source(mut file: impl Read, size: u64, limit: u64) -> Result<Vec<u8>, Error> {
+    let too_large = || Error::TooLarge { width: 0, height: 0 };
+    if size > limit {
+        return Err(too_large());
+    }
+    let mut data = Vec::new();
+    // 大文件先看文件头，避免翻图或预读时为超限的 WebM 分配整个文件。普通图片仍一次读完。
+    if size > webm::MAX_FILE as u64 {
+        file.by_ref().take(webm::HEADER_LEN as u64).read_to_end(&mut data).map_err(io_error)?;
+        if matches!(sniff::sniff(&data, ""), Kind::Webm) {
+            #[cfg(windows)]
+            return Err(too_large());
+            #[cfg(not(windows))]
+            return Err(Error::Unsupported);
+        }
+    }
+    let prefix = data.len();
+    let capacity = usize::try_from(size).map_err(|_| too_large())?;
+    data.try_reserve_exact(capacity - prefix).map_err(|_| too_large())?;
+    // 文件在读取时可能增长，已读的前缀也计入上限。
+    file.take((limit - prefix as u64).saturating_add(1)).read_to_end(&mut data).map_err(io_error)?;
+    if data.len() as u64 > limit {
+        return Err(too_large());
+    }
+    Ok(data)
 }
 
 pub fn decode_bytes(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, Error> {
