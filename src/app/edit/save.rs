@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Editor;
-use crate::app::{App, Dialog, Notice};
+use crate::app::{App, Dialog, FileStamp, Notice};
 use crate::decode::Decoded;
 use crate::i18n::{fill, tr};
 use crate::save::{self, Format};
@@ -34,11 +34,17 @@ pub(crate) struct SaveDone {
     pub result: SaveResult,
 }
 
-type SaveResult = Result<Result<Arc<Decoded>, crate::decode::Error>, String>;
+type SaveResult = Result<Result<(Arc<Decoded>, Option<FileStamp>), crate::decode::Error>, String>;
 
 fn write_and_verify(img: &image::RgbaImage, job: &SaveJob, meta: &save::Meta, opts: &crate::decode::Options) -> SaveResult {
     save::write_with_mode(&job.dest, img, job.format, job.quality, meta, job.webp_lossless)?;
-    Ok(crate::decode::decode_file(&job.dest, opts).map(Arc::new))
+    let stamp = FileStamp::read(&job.dest);
+    Ok(crate::decode::decode_file(&job.dest, opts).and_then(|d| {
+        if stamp.is_some() && stamp != FileStamp::read(&job.dest) {
+            return Err(crate::decode::Error::Corrupt("file changed during read-back".into()));
+        }
+        Ok((Arc::new(d), stamp))
+    }))
 }
 
 fn record_saved(ed: &mut Editor, decoded: &Decoded, rev: u64) {
@@ -134,7 +140,7 @@ impl App {
     pub(crate) fn edit_saved(&mut self, ed: &mut Editor, done: SaveDone) {
         ed.saving = false;
         self.thumbnails.invalidate(&done.dest);
-        let d = match done.result {
+        let (d, stamp) = match done.result {
             Ok(Ok(d)) => d,
             Ok(Err(e)) => {
                 ed.after = None;
@@ -150,7 +156,7 @@ impl App {
             }
         };
         record_saved(ed, &d, done.rev);
-        self.self_saved.push((done.dest.clone(), std::time::Instant::now()));
+        self.remember_save(&done.dest, stamp);
         self.loader.insert(&done.dest, Ok(d.clone()));
         if ed.src.clipboard || done.dest != ed.src.path {
             ed.src.path = done.dest.clone();

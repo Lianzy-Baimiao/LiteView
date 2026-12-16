@@ -35,6 +35,7 @@ use crate::viewer::loader::{Loaded, Loader};
 use crate::viewer::playback::Playback;
 use crate::viewer::texture::{AnimTexture, StillTextures};
 use crate::viewer::view::View;
+use crate::viewer::watch::FileStamp;
 
 /// 后台任务（复制、粘贴、删除、保存）回报给界面
 pub(crate) enum Notice {
@@ -42,7 +43,7 @@ pub(crate) enum Notice {
     Appearance(u64, crate::settings::Appearance),
     OpenPath(PathBuf),
     Pasted(Box<crate::decode::Decoded>),
-    Saved(PathBuf),
+    Saved(PathBuf, Option<FileStamp>),
     /// 另一个实例发来的「打开这个文件」
     Remote(crate::single::Request),
     /// 编辑模式：保存完成
@@ -225,7 +226,7 @@ pub struct App {
     pub(crate) watch: Option<crate::viewer::watch::Watch>,
     pub(crate) watch_dir: Option<PathBuf>,
     /// 刚由本程序保存的文件（文件夹监听不再重复载入）
-    pub(crate) self_saved: Vec<(PathBuf, Instant)>,
+    self_saved: Vec<(PathBuf, FileStamp, Instant)>,
     /// 编辑模式（None = 查看）
     pub(crate) editor: Option<Box<edit::Editor>>,
     /// 图片载入后进入编辑（`--edit`、`--mosaic`、资源管理器右键）
@@ -644,10 +645,10 @@ impl App {
                 }
                 Notice::EditSaved(done) => self.with_editor(|app, ed| app.edit_saved(ed, *done)),
                 Notice::EditPaste(img) => self.with_editor(|app, ed| app.edit_paste_image(ed, img)),
-                Notice::Saved(p) => {
+                Notice::Saved(p, stamp) => {
                     self.thumbnails.invalidate(&p);
                     self.loader.forget(&p);
-                    self.self_saved.push((p.clone(), Instant::now()));
+                    self.remember_save(&p, stamp);
                     self.show_toast(crate::i18n::tr().saved.to_owned());
                     // 保存的是正在看的图：重新载入（旋转已写进文件，载入后显示方向复位）
                     if self.cur.as_ref().is_some_and(|c| c.path == p) {

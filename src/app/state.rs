@@ -1,14 +1,15 @@
 //! 打开、切换图片；解码完成后换上新图（预读过的图先显示缩略图）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::flip::Nav;
-use super::{After, App, Current, Dialog, Shown, Tex};
+use super::{After, App, Current, Dialog, FileStamp, Shown, Tex};
 
 /// 放大看过后回到适应窗口，停多久放掉原图
 const SETTLE: Duration = Duration::from_secs(3);
+const SAVE_NOTICE_WINDOW: Duration = Duration::from_secs(3);
 use crate::decode::{Content, Decoded};
 use crate::i18n::tr;
 use crate::viewer::folder::{Folder, Polled, Step, same_path};
@@ -73,7 +74,8 @@ impl App {
     /// 把缓存里的状态反映到画面上：先显示缩略图；要原图时换上原图；不再需要时（停在适应窗口 3 秒）换回缩略图、放掉原图
     fn sync_current(&mut self) {
         let Some(c) = &self.cur else { return };
-        if c.clipboard {
+        // 编辑中由画布持有当前内容。等退出后再把外部变更产生的预览或原图换上。
+        if c.clipboard || self.editor.is_some() {
             return;
         }
         let path = c.path.clone();
@@ -108,7 +110,7 @@ impl App {
             }
             return;
         }
-        let idle = self.editor.is_none() && self.pending_action.is_none() && self.pending_edit.is_none();
+        let idle = self.pending_action.is_none() && self.pending_edit.is_none();
         let fresh = fresh.or_else(|| {
             if idle && !reset && !animating && self.view.fitted && zoom < 0.999
                 && let (Tex::Still(t), Some(Ok(decoded))) = (&self.tex, &c.loaded)
@@ -249,6 +251,20 @@ impl App {
         }
     }
 
+    pub(super) fn remember_save(&mut self, path: &Path, stamp: Option<FileStamp>) {
+        self.self_saved.retain(|(p, _, t)| t.elapsed() < SAVE_NOTICE_WINDOW && !same_path(p, path));
+        if let Some(stamp) = stamp {
+            self.self_saved.push((path.to_path_buf(), stamp, Instant::now()));
+        }
+    }
+
+    /// 只忽略刚写入且版本仍匹配的那一批通知。其它事件照常使缓存失效。
+    fn own_save(&mut self, path: &Path) -> bool {
+        let Some(i) = self.self_saved.iter().position(|(p, _, _)| same_path(p, path)) else { return false };
+        let (_, stamp, at) = self.self_saved.swap_remove(i);
+        at.elapsed() < SAVE_NOTICE_WINDOW && FileStamp::read(path) == Some(stamp)
+    }
+
     /// 监听当前文件夹：列表变化时重新扫描；图片被外部修改后丢掉缓存，当前图重新载入
     pub(crate) fn poll_watch(&mut self, ctx: &egui::Context) {
         let dir = self.cur.as_ref().filter(|c| !c.clipboard).and_then(|_| self.folder.dir()).map(PathBuf::from);
@@ -257,8 +273,8 @@ impl App {
             self.watch = dir.as_deref().and_then(|d| crate::viewer::watch::Watch::new(d, ctx.clone()));
             self.watch_dir = dir;
         }
-        let Some(changes) = self.watch.as_mut().and_then(|w| w.poll(ctx)) else { return };
-        self.self_saved.retain(|(_, t)| t.elapsed().as_secs_f32() < 3.0);
+        let Some(mut changes) = self.watch.as_mut().and_then(|w| w.poll(ctx)) else { return };
+        changes.paths.retain(|p| !self.own_save(p));
         for p in &changes.paths {
             self.thumbnails.invalidate(p);
             self.loader.forget(p);
@@ -266,12 +282,7 @@ impl App {
         if changes.list {
             self.folder.rescan(self.settings.order(), Some(ctx.clone()));
         }
-        let reload = self.cur.as_ref().is_some_and(|c| {
-            !c.clipboard
-                && changes.paths.iter().any(|p| same_path(p, &c.path))
-                && c.path.exists()
-                && !self.self_saved.iter().any(|(p, _)| same_path(p, &c.path))
-        });
+        let reload = self.cur.as_ref().is_some_and(|c| !c.clipboard && changes.paths.iter().any(|p| same_path(p, &c.path)) && c.path.exists());
         if reload && !self.needs_rotation_prompt() {
             log::info!("当前图被外部修改，重新载入");
             self.reload_current();
@@ -461,6 +472,22 @@ mod tests {
     fn app(lock: bool) -> App {
         let settings = Settings { ask_default_app: false, lock_zoom: lock, ..Default::default() };
         App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &egui::Context::default())
+    }
+
+    #[test]
+    fn only_the_matching_save_notification_is_ignored() {
+        let mut app = app(false);
+        let path = std::env::temp_dir().join(format!("liteview-saved-{}.jpg", std::process::id()));
+        std::fs::write(&path, b"first").unwrap();
+        app.remember_save(&path, super::FileStamp::read(&path));
+        assert!(app.own_save(&path));
+        assert!(!app.own_save(&path));
+        app.remember_save(&path, super::FileStamp::read(&path));
+        std::fs::write(&path, b"external change").unwrap();
+        assert!(!app.own_save(&path));
+        app.remember_save(&path, super::FileStamp::read(&path));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!app.own_save(&path));
     }
 
     #[test]

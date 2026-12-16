@@ -480,6 +480,7 @@ impl Loader {
             let queued = q.jobs.iter().any(|j| j.kind == Kind::Shrink && j.path == path) || q.busy.iter().any(|b| b.active() && b.kind == Kind::Shrink && b.path == path);
             if !evicted.contains(&path) && !queued {
                 q.jobs.push_back(Job::new(path, Kind::Shrink, Some(d)));
+                self.wake_pending = true;
             }
         }
     }
@@ -497,7 +498,10 @@ impl Loader {
     pub fn insert(&mut self, path: &Path, result: Loaded) {
         self.forget(path);
         self.current = Some(path.to_path_buf());
+        self.pinned = None;
+        self.neighbors.retain(|p| p != path);
         self.cache.insert(path.to_path_buf(), Entry { full: Some(result), ..Default::default() });
+        self.dirty = true;
     }
 
     /// 文件变了或被删了：丢掉缓存，之前开始的解码作废
@@ -759,6 +763,25 @@ mod tests {
         // 预读在解时，新的当前图不用等
         q.jobs.push_front(job("c2", Kind::Current));
         assert_eq!(path(q.take()), Some("c2".into()));
+    }
+
+    #[test]
+    fn saved_pixels_schedule_a_preview_without_another_decode_or_navigation() {
+        let (mut l, tx) = manual();
+        l.set_target(target());
+        let path = Path::new("saved.png");
+        l.preload(&[path.to_path_buf()]);
+        l.insert(path, still(800, 600, 7));
+        l.poll();
+        assert!(l.wake_pending);
+        assert!(l.neighbors.is_empty());
+        let job = take(&l).unwrap();
+        assert_eq!(job.kind, Kind::Shrink);
+        finish(&tx, &job, Err(Error::NotFound), Some(target()));
+        l.poll();
+        assert!(l.get(path).is_none());
+        assert_eq!(l.fresh_preview(path).unwrap().size, [100, 75]);
+        assert!(take(&l).is_none());
     }
 
     #[test]

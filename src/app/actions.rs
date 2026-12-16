@@ -8,6 +8,11 @@ use crate::save::{self, Format};
 use crate::settings::FitMode;
 use crate::viewer::view::{View, WHEEL_STEP, snap};
 
+fn saved(path: std::path::PathBuf) -> Notice {
+    let stamp = super::FileStamp::read(&path);
+    Notice::Saved(path, stamp)
+}
+
 /// 浮动选区只用原尺寸首帧，显示时自行处理显卡尺寸限制。
 fn paste_pixels(path: &std::path::Path, mut opts: crate::decode::Options) -> Option<Notice> {
     opts.pyramid = false;
@@ -227,7 +232,7 @@ impl App {
         let meta = save_as_meta(&decoded.info, self.settings.keep_metadata);
         self.spawn_with_pixels(decoded, index, xf, move |img| {
             Some(match save::write_with_mode(&dest, &img, fmt, q, &meta, webp_lossless) {
-                Ok(()) => Notice::Saved(dest),
+                Ok(()) => saved(dest),
                 Err(e) => Notice::Toast(fill(tr().failed, &[&e])),
             })
         });
@@ -257,7 +262,7 @@ impl App {
         let (path, xf, opts) = (c.path.clone(), self.view.xf, super::decode_options(&self.settings));
         self.spawn(move || {
             Some(match save::save_rotation(&path, xf, &opts) {
-                Ok(()) => Notice::Saved(path),
+                Ok(()) => saved(path),
                 Err(e) => Notice::Toast(fill(tr().failed, &[&e])),
             })
         });
