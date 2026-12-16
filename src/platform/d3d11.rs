@@ -65,6 +65,8 @@ pub struct Painter {
     vb: Option<(ID3D11Buffer, usize)>,
     ib: Option<(ID3D11Buffer, usize)>,
     textures: HashMap<TextureId, Texture>,
+    /// 只在一帧内复用同宽的上传缓冲区，提交完立即放掉。
+    upload_buffer: Option<(u32, ID3D11Texture2D)>,
     samplers: HashMap<TextureOptions, ID3D11SamplerState>,
     /// 显卡名、特性级（日志、「关于」用）
     pub adapter: String,
@@ -225,6 +227,7 @@ impl Painter {
             vb: None,
             ib: None,
             textures: HashMap::new(),
+            upload_buffer: None,
             samplers: HashMap::new(),
             adapter: format!("{name}, feature level {level_name}"),
             max_texture_side,
@@ -264,6 +267,7 @@ impl Painter {
                 self.set_texture(*id, d);
             }
         }
+        self.upload_buffer = None;
         self.draw(clear, ppp, prims).map_err(lost)?;
         let shot = if screenshot { self.capture().map_err(lost)? } else { None };
         let hr = unsafe { self.swap.Present(1, DXGI_PRESENT(0)) };
@@ -311,7 +315,7 @@ impl Painter {
         }
     }
 
-    fn create_texture(&self, w: u32, h: u32, bytes: &[u8]) -> windows::core::Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
+    fn create_texture(&mut self, w: u32, h: u32, bytes: &[u8]) -> windows::core::Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
         // 与 egui-wgpu 一样：不是 sRGB 格式（着色器里按 gamma 空间算）
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
@@ -340,7 +344,7 @@ impl Painter {
 
     /// 把 size 大小的像素写到纹理的 pos 处。大块经自己的一小块中转纹理分条拷：整块交给驱动
     /// （初始数据或 UpdateSubresource）的话，驱动另开同样大小的中转内存，纹理放掉以后还一直留着
-    fn upload(&self, tex: &ID3D11Texture2D, pos: [u32; 2], size: [u32; 2], bytes: &[u8]) -> windows::core::Result<()> {
+    fn upload(&mut self, tex: &ID3D11Texture2D, pos: [u32; 2], size: [u32; 2], bytes: &[u8]) -> windows::core::Result<()> {
         let [w, h] = size;
         let pitch = w as usize * 4;
         if bytes.len() <= UPLOAD_CHUNK {
@@ -361,9 +365,14 @@ impl Painter {
             CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
             ..Default::default()
         };
-        let mut staging = None;
-        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging))? };
-        let staging = staging.ok_or_else(|| fail("staging"))?;
+        let staging = match self.upload_buffer.take() {
+            Some((width, staging)) if width == w => staging,
+            _ => {
+                let mut staging = None;
+                unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging))? };
+                staging.ok_or_else(|| fail("staging"))?
+            }
+        };
         for y in (0..h as usize).step_by(rows) {
             let n = rows.min(h as usize - y);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -379,6 +388,7 @@ impl Painter {
                 self.ctx.CopySubresourceRegion(tex, 0, pos[0], pos[1] + y as u32, 0, &staging, 0, Some(&b));
             }
         }
+        self.upload_buffer = Some((w, staging));
         log::debug!("上传纹理 {w}×{h}：{:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         Ok(())
     }
@@ -816,6 +826,13 @@ mod tests {
         let full = pattern(w, h, 0);
         assert!(w * h * 4 > UPLOAD_CHUNK);
         painter.set_texture(id, &ImageDelta::full(ColorImage::new([w, h], full.clone()), TextureOptions::NEAREST));
+        // 同一帧里第二块同宽、不同高度，复用中转纹理后两块都要读得回原来的内容。
+        let id2 = TextureId::Managed(2);
+        let other = pattern(w, h + 1, 87);
+        let staging = painter.upload_buffer.as_ref().unwrap().1.clone();
+        painter.set_texture(id2, &ImageDelta::full(ColorImage::new([w, h + 1], other.clone()), TextureOptions::NEAREST));
+        assert_eq!(painter.upload_buffer.as_ref().unwrap().1, staging);
+        assert!(read_back(&painter, &painter.textures[&id2].tex) == color_bytes(&other));
         // 右下 1200×900 换一块（也超过 UPLOAD_CHUNK），位置不在原点
         let (px, py, pw, ph) = (300, 100, 1200, 900);
         assert!(pw * ph * 4 > UPLOAD_CHUNK);
