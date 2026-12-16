@@ -239,7 +239,7 @@ impl Doc {
         true
     }
 
-    /// 全选移动或删除后，直接用拿起时的原画布作为撤销步骤。
+    /// 选区移动或删除后，直接用拿起时的原画布作为撤销步骤。
     pub(crate) fn commit_canvas(&mut self, original: Arc<RgbaImage>) {
         debug_assert_eq!(self.image.dimensions(), original.dimensions());
         if self.image == original {

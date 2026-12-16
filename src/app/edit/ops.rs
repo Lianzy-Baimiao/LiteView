@@ -37,12 +37,12 @@ fn float_pixels(f: &Floating) -> Arc<RgbaImage> {
 }
 
 impl FloatingOrigin {
-    fn commit(self, doc: &mut crate::editor::history::Doc, original: Arc<RgbaImage>) {
+    fn commit(self, doc: &mut crate::editor::history::Doc) {
         match self {
             Self::Tiles(saved) => {
                 doc.commit(saved, false);
             }
-            Self::EntireCanvas => doc.commit_canvas(original),
+            Self::Canvas(original) => doc.commit_canvas(original),
         }
     }
 }
@@ -85,7 +85,7 @@ impl App {
             ops::composite(ed.doc.image_mut(), &img, x, y);
             ed.doc.mark(dest);
         }
-        origin.commit(&mut ed.doc, f.image);
+        origin.commit(&mut ed.doc);
         ed.sel = (!dest.is_empty()).then_some(dest);
     }
 
@@ -96,16 +96,27 @@ impl App {
         let (image, origin) = if r == ed.doc.full() {
             let cleared = RgbaImage::from_pixel(r.width(), r.height(), image::Rgba(color));
             let original = std::mem::replace(&mut ed.doc.image, Arc::new(cleared));
-            (original, FloatingOrigin::EntireCanvas)
+            (original.clone(), FloatingOrigin::Canvas(original))
         } else {
             let image = Arc::new(ops::extract(&ed.doc.image, r));
-            let mut saved = Saved::default();
-            saved.touch(&ed.doc.image, r);
+            let origin = self.selection_origin(ed, r);
             ops::fill_rect(ed.doc.image_mut(), r, color);
-            (image, FloatingOrigin::Tiles(saved))
+            (image, origin)
         };
         ed.doc.mark(r);
         ed.floating = Some(Floating { image, rect: irect_to_rect(r), origin, tex: None });
+    }
+
+    fn selection_origin(&self, ed: &Editor, r: IRect) -> FloatingOrigin {
+        // 查看器已持有这份原图，清空选区时画布一定会分离。小选区仍用图块，节省撤销额度。
+        if r.area() * 2 >= ed.doc.full().area()
+            && self.decoded().is_some_and(|d| Arc::ptr_eq(d.first_image(), &ed.doc.image))
+        {
+            return FloatingOrigin::Canvas(ed.doc.image.clone());
+        }
+        let mut saved = Saved::default();
+        saved.touch(&ed.doc.image, r);
+        FloatingOrigin::Tiles(saved)
     }
 
     /// 撤销拿起 / 粘贴：恢复原样
@@ -114,8 +125,8 @@ impl App {
         let dirty = match f.origin {
             FloatingOrigin::Tiles(saved) if saved.is_empty() => return,
             FloatingOrigin::Tiles(saved) => saved.restore(ed.doc.image_mut()),
-            FloatingOrigin::EntireCanvas => {
-                ed.doc.image = f.image;
+            FloatingOrigin::Canvas(original) => {
+                ed.doc.image = original;
                 ed.doc.full()
             }
         };
@@ -195,17 +206,16 @@ impl App {
         }
         if let Some(f) = ed.floating.take() {
             // 拿起的：原处清空记成一步；粘贴的：直接丢掉
-            f.origin.commit(&mut ed.doc, f.image);
+            f.origin.commit(&mut ed.doc);
             ed.sel = None;
             return;
         }
         let Some(r) = ed.sel.take() else { return };
-        let mut saved = Saved::default();
-        saved.touch(&ed.doc.image, r);
+        let origin = self.selection_origin(ed, r);
         let color = ed.clear_color(&self.settings);
         ops::fill_rect(ed.doc.image_mut(), r, color);
         ed.doc.mark(r);
-        ed.doc.commit(saved, false);
+        origin.commit(&mut ed.doc);
     }
 
     /// 粘贴（剪贴板 / 拖进来的图）：放成浮动选区；比画布大时先问要不要扩大画布

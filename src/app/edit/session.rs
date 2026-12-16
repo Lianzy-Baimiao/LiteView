@@ -260,6 +260,47 @@ mod tests {
     }
 
     #[test]
+    fn large_partial_selection_shares_the_viewer_canvas_and_restores_overlapping_pixels() {
+        use crate::editor::IRect;
+        use std::sync::Arc;
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let source = RgbaImage::from_fn(600, 400, |x, y| image::Rgba([x as u8, y as u8, 27, 255]));
+        app.show_pasted(crate::decode::from_rgba(source, "PNG"));
+        app.enter_edit(Tool::Select);
+        let mut ed = app.editor.take().unwrap();
+        let original = ed.doc.image.clone();
+        let selection = IRect::new(30, 20, 570, 380);
+        ed.sel = Some(selection);
+        app.lift(&mut ed);
+        app.edit_undo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &original));
+        ed.sel = Some(selection);
+        app.lift(&mut ed);
+        let f = ed.floating.as_mut().unwrap();
+        f.rect = f.rect.translate(vec2(50.0, 10.0));
+        app.commit_floating(&mut ed);
+        let moved = ed.doc.image.clone();
+        assert_eq!(moved.get_pixel(30, 20).0, ed.clear_color(&app.settings));
+        assert_eq!(moved.get_pixel(599, 30), original.get_pixel(549, 20));
+        assert_eq!(moved.get_pixel(0, 0), original.get_pixel(0, 0));
+        app.edit_undo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &original));
+        app.edit_redo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &moved));
+        ed.sel = Some(selection);
+        app.edit_delete(&mut ed);
+        app.edit_undo(&mut ed);
+        assert_eq!(ed.doc.image, moved);
+        app.edit_undo(&mut ed);
+        ed.sel = Some(selection);
+        app.edit_delete(&mut ed);
+        app.edit_undo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &original));
+    }
+
+    #[test]
     fn leaving_a_copied_clipboard_document_keeps_its_pixels_and_alpha() {
         use std::sync::Arc;
         let ctx = egui::Context::default();

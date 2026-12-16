@@ -58,8 +58,8 @@ pub(crate) struct Floating {
 pub(crate) enum FloatingOrigin {
     /// 拿起前的图块，粘贴时为空。
     Tiles(Saved),
-    /// 全选时 image 同时就是清空之前的画布，无需再存所有图块。
-    EntireCanvas,
+    /// 全选或大选区复用拿起之前的画布，免去重复保存图块。
+    Canvas(Arc<RgbaImage>),
 }
 
 pub(crate) enum Drag {
