@@ -71,7 +71,7 @@ impl App {
             && ed.doc.modified()
             && let Some(c) = &mut self.cur
         {
-            c.loaded = Some(Ok(std::sync::Arc::new(crate::decode::from_rgba((*ed.doc.image).clone(), "PNG"))));
+            c.loaded = Some(Ok(std::sync::Arc::new(crate::decode::from_rgba(ed.doc.image.clone(), "PNG"))));
         }
         let Some(l) = self.cur.as_ref().and_then(|c| c.loaded.clone()) else {
             self.tex = Tex::None;
@@ -218,6 +218,26 @@ mod tests {
         app.view.xf.rotate(true);
         app.enter_edit(Tool::Select);
         assert_eq!(app.editor.as_ref().unwrap().doc.image.dimensions(), (7, 13));
+    }
+
+    #[test]
+    fn leaving_a_copied_clipboard_document_keeps_its_pixels_and_alpha() {
+        use std::sync::Arc;
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(13, 7), "PNG"));
+        app.enter_edit(Tool::Select);
+        let mut ed = app.editor.take().unwrap();
+        ed.doc.replace(RgbaImage::from_pixel(601, 177, image::Rgba([12, 34, 56, 128])));
+        ed.copied_rev = Some(ed.doc.rev);
+        let edited = ed.doc.image.clone();
+        app.exit_edit(ed);
+        let result = app.decoded().unwrap();
+        assert!(Arc::ptr_eq(result.first_image(), &edited));
+        assert!(result.info.has_alpha && result.info.translucent);
+        assert_eq!((result.info.width, result.info.height), (601, 177));
+        assert!(result.bytes() > edited.len());
     }
 
     #[test]

@@ -193,9 +193,10 @@ pub fn raw_preview(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
         && let Some(o) = tiff_orientation(data).and_then(image::metadata::Orientation::from_exif)
         && let Content::Still { image, .. } = &mut d.content
     {
-        let mut img = image::DynamicImage::ImageRgba8((**image).clone());
-        img.apply_orientation(o);
-        *image = Arc::new(img.into_rgba8());
+        // 刚解出的内嵌 JPEG 只由这里持有，复用其缓冲区转正。
+        let img = Arc::make_mut(image);
+        let (w, h) = img.dimensions();
+        *img = super::raster::orient(std::mem::take(img).into_raw(), w, h, o);
         d.info.width = image.width();
         d.info.height = image.height();
     }
@@ -391,6 +392,25 @@ mod tests {
             assert!(packbits(data, &mut [0; 2]).is_err());
         }
         assert!(packbits(&[128, 1, 4, 5], &mut [0; 2]).is_ok());
+    }
+
+    #[test]
+    fn raw_preview_uses_container_orientation_on_the_embedded_jpeg() {
+        let mut jpeg = Vec::new();
+        let src = image::RgbImage::from_fn(191, 137, |x, y| image::Rgb([(x * 8) as u8, (y * 13) as u8, 99]));
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&src).unwrap();
+        let opts = Options::default();
+        let original = super::super::raster::decode(&jpeg, image::ImageFormat::Jpeg, &opts).unwrap();
+        for orientation in 1..=8 {
+            let mut raw = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+            raw.extend([orientation, 0, 0, 0, 0, 0, 0, 0]);
+            raw.extend(&jpeg);
+            let d = raw_preview(&raw, &opts).unwrap();
+            let mut expected = image::DynamicImage::ImageRgba8(original.first_frame().unwrap().clone());
+            expected.apply_orientation(image::metadata::Orientation::from_exif(orientation).unwrap());
+            assert_eq!((d.info.width, d.info.height), (expected.width(), expected.height()));
+            assert_eq!(d.first_frame().unwrap(), &expected.into_rgba8());
+        }
     }
 
     #[test]

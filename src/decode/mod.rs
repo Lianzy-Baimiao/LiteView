@@ -232,8 +232,9 @@ pub fn has_translucent_pixels(img: &RgbaImage) -> bool {
 }
 
 /// 已经是像素的图（剪贴板）
-pub fn from_rgba(img: RgbaImage, format: &'static str) -> Decoded {
-    let has_alpha = img.pixels().any(|p| p.0[3] != 255);
+pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decoded {
+    let img = img.into();
+    let has_alpha = has_translucent_pixels(&img);
     let levels = raster::pyramid(&img);
     Decoded {
         info: Info {
@@ -249,7 +250,7 @@ pub fn from_rgba(img: RgbaImage, format: &'static str) -> Decoded {
             exif: None,
             icc: None,
         },
-        content: Content::Still { image: Arc::new(img), levels },
+        content: Content::Still { image: img, levels },
     }
 }
 
