@@ -388,22 +388,25 @@ impl Loader {
         self.cache.get(path)?.preview.clone()
     }
 
-    /// 看原图时改过窗口大小，原来缓存的缩略图已经不适用。只接受同一份解码结果和当前窗口的完整纹理。
-    pub(crate) fn reuse_preview(&mut self, path: &Path, decoded: &Arc<Decoded>, tex: egui::TextureHandle) -> Option<Arc<Preview>> {
+    /// 适应窗口后以完整纹理替代同一份解码结果。只有符合默认打开比例的预览才供后续切图复用。
+    pub(crate) fn reuse_preview(&mut self, path: &Path, decoded: &Arc<Decoded>, zoom: f32, tex: egui::TextureHandle) -> Option<Arc<Preview>> {
         let target = self.target?;
         let entry = self.cache.get_mut(path)?;
         if !entry.full.as_ref()?.as_ref().is_ok_and(|d| Arc::ptr_eq(d, decoded)) {
             return None;
         }
         let info = &decoded.info;
-        let zoom = View::fit_zoom(target.fit, target.canvas, target.ppp, egui::vec2(info.width as f32, info.height as f32));
+        let default_zoom = View::fit_zoom(target.fit, target.canvas, target.ppp, egui::vec2(info.width as f32, info.height as f32));
         let (w, h) = exact_size(info.width, info.height, zoom);
         if zoom >= 0.999 || !exact_fits(w, h, target.max_side) || tex.size() != [w as usize, h as usize] {
             return None;
         }
         let preview = Arc::new(Preview { info: info.clone(), zoom, size: [w, h], tex });
-        entry.preview = Some(preview.clone());
-        entry.evaluated = Some(target);
+        if zoom == default_zoom {
+            entry.preview = Some(preview.clone());
+            entry.evaluated = Some(target);
+        }
+        entry.full = None;
         Some(preview)
     }
 
@@ -798,10 +801,10 @@ mod tests {
         l.set_target(larger);
         let new = make_preview(&original, &larger, &ctx).unwrap();
         let replaced = still(800, 600, 7).unwrap();
-        assert!(l.reuse_preview(path, &original, old.tex).is_none());
-        assert!(l.reuse_preview(path, &replaced, new.tex.clone()).is_none());
+        assert!(l.reuse_preview(path, &original, new.zoom, old.tex).is_none());
+        assert!(l.reuse_preview(path, &replaced, new.zoom, new.tex.clone()).is_none());
         assert!(l.fresh_preview(path).is_none());
-        let preview = l.reuse_preview(path, &original, new.tex.clone()).unwrap();
+        let preview = l.reuse_preview(path, &original, new.zoom, new.tex.clone()).unwrap();
         assert_eq!(preview.tex.id(), new.tex.id());
         l.release_full(path);
         l.poll();
@@ -809,6 +812,32 @@ mod tests {
         assert_eq!(l.fresh_preview(path).unwrap().size, [200, 150]);
         assert!(l.want_full(path).is_none());
         assert_eq!(take(&l).unwrap().kind, Kind::Current);
+    }
+
+    #[test]
+    fn manual_fit_releases_pixels_without_replacing_the_default_preview() {
+        let ctx = egui::Context::default();
+        let path = Path::new("manual-fit.png");
+        for fit in [FitMode::Actual, FitMode::FitWidth] {
+            let (mut l, tx) = manual();
+            let default = Target { fit, ..target() };
+            l.set_target(default);
+            l.want_full(path);
+            let original = still(600, 800, 5).unwrap();
+            finish(&tx, &take(&l).unwrap(), Ok(original.clone()), Some(default));
+            l.poll();
+            let before = l.fresh_preview(path).map(|p| p.tex.id());
+            assert_eq!(before.is_some(), fit == FitMode::FitWidth);
+            let fitted = make_preview(&original, &target(), &ctx).unwrap();
+            let p = l.reuse_preview(path, &original, fitted.zoom, fitted.tex).unwrap();
+            assert_eq!(p.size, [75, 100]);
+            l.release_full(path);
+            l.poll();
+            assert!(l.get(path).is_none());
+            assert_eq!(l.fresh_preview(path).map(|p| p.tex.id()), before);
+            assert!(l.want_full(path).is_none());
+            assert_eq!(take(&l).unwrap().kind, Kind::Current);
+        }
     }
 
     #[test]

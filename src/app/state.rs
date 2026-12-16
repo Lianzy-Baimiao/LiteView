@@ -110,30 +110,40 @@ impl App {
             }
             return;
         }
-        let idle = self.pending_action.is_none() && self.pending_edit.is_none();
-        let fresh = fresh.or_else(|| {
-            if idle && !reset && !animating && self.view.fitted && zoom < 0.999
-                && let (Tex::Still(t), Some(Ok(decoded))) = (&self.tex, &c.loaded)
-                && let Some(tex) = t.complete_texture(zoom)
-            {
-                return self.loader.reuse_preview(&path, decoded, tex);
-            }
+        if reset || animating || self.pending_action.is_some() || self.pending_edit.is_some() {
+            self.settle_since = None;
+            return;
+        }
+        let fresh = fresh.filter(|p| fits(p));
+        // Ctrl+0 的比例可能不同于默认打开方式。只复用完整画面，保留尚未保存的变换所需的原图。
+        let reusable = if fresh.is_none() && self.view.fitted && self.view.xf.is_identity() && zoom < 0.999
+            && let (Tex::Still(t), Some(Ok(decoded))) = (&self.tex, &c.loaded)
+        {
+            t.complete_texture(zoom).map(|tex| (decoded, tex))
+        } else {
             None
-        });
-        match fresh.filter(|p| idle && fits(p)) {
-            Some(p) => {
-                // 放大看过的：在适应窗口停 3 秒再放掉（免得来回缩放反复解码）；没放大过的（第一张图）马上换
-                let since = *self.settle_since.get_or_insert_with(Instant::now);
-                let wait = if self.full_requested { SETTLE.saturating_sub(since.elapsed()) } else { Duration::ZERO };
-                if wait.is_zero() {
-                    self.swap_to_preview(p);
-                    self.full_requested = false;
-                    self.loader.release_full(&path);
-                } else {
-                    self.ctx.request_repaint_after(wait);
-                }
+        };
+        if fresh.is_none() && reusable.is_none() {
+            self.settle_since = None;
+            return;
+        }
+        // 初次显示可以马上用缓存的缩略图。看过原图则等待 3 秒，避免来回缩放反复解码。
+        if self.full_requested || reusable.is_some() {
+            let since = *self.settle_since.get_or_insert_with(Instant::now);
+            let wait = SETTLE.saturating_sub(since.elapsed());
+            if !wait.is_zero() {
+                self.ctx.request_repaint_after(wait);
+                return;
             }
-            None => self.settle_since = None,
+        }
+        let preview = fresh.or_else(|| {
+            let (decoded, tex) = reusable?;
+            self.loader.reuse_preview(&path, decoded, zoom, tex)
+        });
+        if let Some(p) = preview {
+            self.swap_to_preview(p);
+            self.full_requested = false;
+            self.loader.release_full(&path);
         }
     }
 
