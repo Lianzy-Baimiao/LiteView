@@ -191,7 +191,8 @@ impl App {
         let meta = save_as_meta(&decoded.info, self.settings.keep_metadata);
         self.spawn(move || {
             let img = match decoded.content.image_at(index) {
-                Ok(img) => save::apply_transform(&img, xf),
+                Ok(img) if xf.is_identity() => img,
+                Ok(img) => Arc::new(save::apply_transform(&img, xf)),
                 Err(e) => {
                     log::warn!("取动图帧失败：{e:?}");
                     return Some(Notice::Toast(tr().err_corrupt.to_owned()));
@@ -212,7 +213,8 @@ impl App {
         let Some((decoded, index, xf)) = self.displayed_image() else { return };
         self.spawn(move || {
             let img = match decoded.content.image_at(index) {
-                Ok(img) => save::apply_transform(&img, xf),
+                Ok(img) if xf.is_identity() => img,
+                Ok(img) => Arc::new(save::apply_transform(&img, xf)),
                 Err(e) => {
                     log::warn!("取动图帧失败：{e:?}");
                     return Some(Notice::Toast(tr().err_corrupt.to_owned()));

@@ -208,12 +208,25 @@ pub fn write_with_mode(path: &Path, img: &RgbaImage, fmt: Format, quality: u8, m
 
 /// 按显示变换转像素
 pub fn apply_transform(img: &RgbaImage, xf: Transform) -> RgbaImage {
-    if xf.is_identity() {
-        return img.clone();
+    // 直接把旋转结果写进新图。先 clone 再转 90° 会同时有两张额外的整图。
+    use image::imageops;
+    match exif_of(xf) {
+        2 => imageops::flip_horizontal(img),
+        3 => imageops::rotate180(img),
+        4 => imageops::flip_vertical(img),
+        direction @ (5 | 7) => {
+            let mut rotated = imageops::rotate90(img);
+            if direction == 5 {
+                imageops::flip_horizontal_in_place(&mut rotated);
+            } else {
+                imageops::flip_vertical_in_place(&mut rotated);
+            }
+            rotated
+        }
+        6 => imageops::rotate90(img),
+        8 => imageops::rotate270(img),
+        _ => img.clone(),
     }
-    let mut d = DynamicImage::ImageRgba8(img.clone());
-    d.apply_orientation(Orientation::from_exif(exif_of(xf)).unwrap_or(Orientation::NoTransforms));
-    d.into_rgba8()
 }
 
 /// EXIF 方向值（1 ~ 8）对应的显示变换
@@ -783,6 +796,7 @@ mod tests {
                 assert_eq!(got.get_pixel(q.x as u32, q.y as u32), p, "exif {e}");
             }
             assert_eq!(exif_of(xf), e);
+            assert_eq!(apply_transform(&src, xf), got);
         }
     }
 

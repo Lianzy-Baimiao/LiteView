@@ -291,6 +291,9 @@ pub enum Outcome {
 }
 
 pub fn run(job: Job, cancel: &AtomicBool) -> windows::core::Result<Outcome> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(Outcome::Cancelled);
+    }
     let copies = job.copies.clamp(1, 999);
     // 驱动印不了这么多份：每份一页，自己重复
     let by_driver = copies <= job.max_copies;
@@ -300,8 +303,6 @@ pub fn run(job: Job, cancel: &AtomicBool) -> windows::core::Result<Outcome> {
     let name = wide(&job.printer);
     let dm = dm.merged(&Handle::open(&job.printer)?, &name)?;
     // 先把像素准备好（几百毫秒到几秒），再开始打印任务
-    let rotated = (!job.transform.is_identity()).then(|| crate::save::apply_transform(&job.image, job.transform));
-    let src = rotated.as_ref().unwrap_or(&*job.image);
     let dc = unsafe { CreateDCW(PCWSTR::null(), PCWSTR(name.as_ptr()), PCWSTR::null(), Some(dm.ptr())) };
     if dc.is_invalid() {
         return Err(last_error());
@@ -311,8 +312,16 @@ pub fn run(job: Job, cancel: &AtomicBool) -> windows::core::Result<Outcome> {
         if !dev.valid() {
             return Err(windows::core::Error::new(E_FAIL, "printer reported no paper size"));
         }
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(Outcome::Cancelled);
+        }
+        let rotated = (!job.transform.is_identity()).then(|| crate::save::apply_transform(&job.image, job.transform));
+        let src = rotated.as_ref().unwrap_or(&*job.image);
         let size = raster::target_px([src.width(), src.height()], job.placement.rect.size(), dev.dpi);
-        let dib = raster::to_dib(src, size);
+        let Some(dib) = raster::prepare(src, size, cancel) else {
+            return Ok(Outcome::Cancelled);
+        };
+        drop(rotated);
         if cancel.load(Ordering::Relaxed) {
             return Ok(Outcome::Cancelled);
         }

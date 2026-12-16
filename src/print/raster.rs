@@ -1,6 +1,8 @@
 //! 交给打印机的像素：比需要的清晰度高的图先用 Lanczos 缩小（与看图同一套），透明部分合成到白纸，
 //! 转成 GDI 要的 24 位 DIB（BGR、每行 4 字节对齐、从下往上）。放大交给驱动（不白白多交几倍数据）。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use image::RgbaImage;
 use rayon::prelude::*;
 
@@ -41,13 +43,24 @@ fn stride(width: u32) -> usize {
 
 /// src 转成 size 大小的 DIB（size 不大于 src；相等时不缩放）
 pub fn to_dib(src: &RgbaImage, size: [u32; 2]) -> Dib {
+    prepare(src, size, &AtomicBool::new(false)).expect("uncancelled raster")
+}
+
+/// 还没提交打印队列时即可中断，已经转好的条带直接释放。
+pub fn prepare(src: &RgbaImage, size: [u32; 2], cancel: &AtomicBool) -> Option<Dib> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     let [w, h] = size;
     let st = stride(w);
     let mut bits = vec![0u8; st * h as usize];
     if [w, h] == [src.width(), src.height()] {
         let raw = src.as_raw();
         let sw = w as usize * 4;
-        bits.par_chunks_mut(st).enumerate().for_each(|(d, line)| {
+        bits.par_chunks_mut(st).enumerate().try_for_each(|(d, line)| {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             let row = &raw[(h as usize - 1 - d) * sw..][..sw];
             for (px, out) in row.as_chunks::<4>().0.iter().zip(line.as_chunks_mut::<3>().0) {
                 let a = u32::from(px[3]);
@@ -55,13 +68,17 @@ pub fn to_dib(src: &RgbaImage, size: [u32; 2]) -> Dib {
                 let mix = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
                 out.copy_from_slice(&[mix(px[2]), mix(px[1]), mix(px[0])]);
             }
-        });
-        return Dib { width: w, height: h, stride: st, bits };
+            Some(())
+        })?;
+        return Some(Dib { width: w, height: h, stride: st, bits });
     }
     // 缩小：一条一条算（中间结果只有一条那么大），每条内部多线程
     let (ax, ay) = (Axis::new(src.width(), w, Filter::Lanczos3), Axis::new(src.height(), h, Filter::Lanczos3));
     let band = band_rows(src.height(), w, h);
     for y0 in (0..h).step_by(band as usize) {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         let y1 = (y0 + band).min(h);
         let pm = render(src, &ax, &ay, IRect::new(0, y0, w, y1), true);
         for (k, row) in pm.chunks_exact(w as usize * 4).enumerate() {
@@ -73,7 +90,7 @@ pub fn to_dib(src: &RgbaImage, size: [u32; 2]) -> Dib {
             }
         }
     }
-    Dib { width: w, height: h, stride: st, bits }
+    Some(Dib { width: w, height: h, stride: st, bits })
 }
 
 /// 每条多少行：中间结果（源行数 × 输出宽 × 16 字节）约 32 MB
@@ -95,6 +112,15 @@ mod tests {
             let v = s.to_le_bytes();
             image::Rgba([v[0], v[1], v[2], v[3]])
         })
+    }
+
+    #[test]
+    fn cancelled_raster_never_returns_partial_pixels() {
+        let src = noise(320, 240);
+        let cancel = AtomicBool::new(true);
+        for size in [[320, 240], [80, 60]] {
+            assert!(prepare(&src, size, &cancel).is_none());
+        }
     }
 
     #[test]
