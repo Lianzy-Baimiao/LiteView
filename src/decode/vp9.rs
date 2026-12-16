@@ -322,6 +322,11 @@ pub fn to_rgba(c: &Planes, alpha: Option<&Planes>, colour: Colour) -> RgbaImage 
 
 /// 从头按顺序解出每一帧（f 返回 false 时停）。透明通道缺了某一帧时从那以后都不透明（码流断了接不上）
 pub fn each_frame(w: &Webm, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Result<(), Error> {
+    each_output(w, |i, color, alpha| f(i, to_rgba(&color, alpha.as_ref(), w.colour)))
+}
+
+/// 以解码器实际输出为准。先判断缓存能否容纳这一帧，再分配 RGBA 和转换颜色。
+fn each_output(w: &Webm, mut f: impl FnMut(usize, Planes, Option<Planes>) -> bool) -> Result<(), Error> {
     let mut color = Decoder::new(w.codec, w.width, w.height).ok_or(Error::MissingCodec(Kind::Webm))?;
     let mut alpha = if w.alpha && w.frames.first().is_some_and(|fr| fr.alpha.is_some()) { Decoder::new(w.codec, w.width, w.height) } else { None };
     let mut done = 0usize;
@@ -335,7 +340,7 @@ pub fn each_frame(w: &Webm, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Resu
             let c = color.out.remove(0);
             let i = *done;
             *done += 1;
-            if !f(i, to_rgba(&c, a.as_ref(), w.colour)) {
+            if !f(i, c, a) {
                 return false;
             }
         }
@@ -376,12 +381,13 @@ pub fn decode(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
     let delays = w.delays();
     let mut frames: Vec<Frame> = Vec::new();
     let (mut bytes, mut truncated) = (0usize, false);
-    each_frame(&w, |i, img| {
-        let size = img.len();
-        if !frames.is_empty() && bytes + size > cache {
+    each_output(&w, |i, color, alpha| {
+        let size = color.w * color.h * 4;
+        if !frames.is_empty() && size > cache.saturating_sub(bytes) {
             truncated = true;
             return false;
         }
+        let img = to_rgba(&color, alpha.as_ref(), w.colour);
         bytes += size;
         frames.push(Frame { image: Arc::new(img), delay: delays.get(i).copied().unwrap_or(Duration::from_millis(33)) });
         true
@@ -419,6 +425,15 @@ mod tests {
         assert_eq!((d.info.format, d.info.width, d.info.height, d.info.has_alpha), ("WebM", 64, 48, true));
         let Content::Animation { frames, delays, .. } = &d.content else { panic!("animation") };
         assert_eq!(frames.len(), 6);
+        let frame_bytes = 64 * 48 * 4;
+        for (anim_cache, expected) in [(0, 1), (2 * frame_bytes, 2), (6 * frame_bytes - 1, 5), (6 * frame_bytes, 6)] {
+            let limited = decode(data, &Options { anim_cache, ..Default::default() }).unwrap();
+            let Content::Animation { frames: cached, delays: timing, source, .. } = &limited.content else { panic!("animation") };
+            assert_eq!(cached.len(), expected);
+            assert_eq!(source.is_some(), expected < 6);
+            assert_eq!(timing, delays);
+            assert_eq!(limited.content.image_at(5).unwrap(), frames[5].image);
+        }
         assert!(delays.iter().all(|t| t.as_millis() == 100), "{delays:?}");
         // 第 i 帧方块左边在 x = 4 + 5i，宽 20、上下 12 ~ 32
         for (i, f) in frames.iter().enumerate() {
