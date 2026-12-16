@@ -51,7 +51,7 @@ python packaging/msix.py --binary target/release/LiteView.exe --store-version 1.
 
 MakePri 与 MakeAppx 必须来自 Windows SDK。默认在同目录寻找 MakePri，也可显式传 `--makepri`。打包器不安装任何包/证书，不关闭验证，不需要商用证书；输出未签名的商店提交候选及 JSON 记录（版本、身份、SHA-256、导入DLL和暂存路径）。输出目录默认 `dist/store`，已有同名产物会拒绝覆盖；本地重试用新的 `--output`。暂存布局保留，不递归删除已有目录。
 
-图标从 `assets/app.svg` 生成并入库。修改后运行 `cargo run --locked --release --example icon` 同步 Windows ICO、Linux PNG 和 macOS ICNS，再运行 `cargo run --locked --release --example store_assets` 同步商店图标（100/125/150/200/400% 倍率及任务栏目标尺寸）。不依赖 Python 图像库。MakePri 把中英文字符串及所有倍率放在一个包里；MakeAppx 执行默认语义校验。
+图标按目标像素尺寸选择矢量源文件（`src/ui/icons.rs` 的 `app_icon_rgba`）。`assets/app-16.svg` 用于 16 px 及以下，`assets/app-24.svg` 用于 17–24 px，`assets/app-32.svg` 用于 25–48 px，更大尺寸使用 `assets/app.svg`。修改后运行 `cargo run --locked --release --example icon` 同步 Windows ICO、Linux PNG 和 macOS ICNS，再运行 `cargo run --locked --release --example store_assets` 同步商店图标（100/125/150/200/400% 倍率及任务栏目标尺寸）。不依赖 Python 图像库。MakePri 把中英文字符串及所有倍率放在一个包里；MakeAppx 执行默认语义校验。
 
 发布工作流在一次性 GitHub Windows runner 上额外执行 `packaging/test_msix_lifecycle.ps1`。脚本拒绝在日常本机执行；使用两天有效期、不可导出私钥的临时测试证书，只信任在该 runner 的 TrustedPeople（非 Root），只签测试副本。验证真实包身份启动、WinRT配置路径、普通版注册保留、升级、卸载，并在 finally 中清理包和证书。临时签名绝不能冒充公众信任签名，测试副本绝不能上传商店或公开分发。
 

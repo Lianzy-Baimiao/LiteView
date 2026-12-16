@@ -1,6 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#0969F1"/>
-  <circle cx="43" cy="21" r="5" fill="#FFFFFF"/>
-  <path d="M12 47 L27 26 L36 39 L43 32 L52 47 Q53 49 50 49 H14 Q11 49 12 47 Z" fill="#FFFFFF"/>
-  <path d="M27 26 L21 35 L27 32 L33 35 Z" fill="#9BD4FF"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x1=".42" y1="0" x2=".58" y2="1">
+      <stop stop-color="#3A93EF"/>
+      <stop offset="1" stop-color="#1656C6"/>
+    </linearGradient>
+    <linearGradient id="snow" x1=".25" y1=".2" x2=".74" y2=".94">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E0F1FF"/>
+    </linearGradient>
+    <linearGradient id="ridge" x1=".55" y1=".13" x2=".77" y2="1">
+      <stop stop-color="#A8E3FF"/>
+      <stop offset="1" stop-color="#72C2FA"/>
+    </linearGradient>
+    <linearGradient id="sun" x1=".38" y1="0" x2=".62" y2="1">
+      <stop stop-color="#FFF4C1"/>
+      <stop offset=".32" stop-color="#FFE68C"/>
+      <stop offset="1" stop-color="#FFD065"/>
+    </linearGradient>
+    <linearGradient id="seam" gradientUnits="userSpaceOnUse" x1="55" y1="78" x2="61" y2="86">
+      <stop stop-color="#145AA5" stop-opacity="0"/>
+      <stop offset="1" stop-color="#145AA5" stop-opacity=".17"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#sky)"/>
+  <circle cx="87" cy="36" r="11" fill="url(#sun)"/>
+  <path d="M23 90 47 47Q52 38 58 47L82 80 88 98H28Q18.5 98 23 90Z" fill="url(#snow)"/>
+  <path d="M30 98 67 61 82 80 88 98Z" fill="url(#seam)"/>
+  <path d="M31 98C51 96 66 78 81 63Q86 58 91 65L105.5 90Q110 98 101 98Z" fill="url(#ridge)"/>
 </svg>

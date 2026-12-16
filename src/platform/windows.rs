@@ -93,49 +93,39 @@ pub fn style_titlebar(hwnd: isize, dark: bool, caption: [u8; 3], text: [u8; 3]) 
 /// 标题栏 / 任务栏图标：按窗口所在显示器的缩放直接画出准确尺寸（16 / 32 × 缩放），不缩放现成的位图。
 /// eframe 在窗口第一次成为活动窗口时会换上它自己从 64 px 缩小的（发虚）图标，所以每帧检查、被换掉就换回来。
 pub fn ensure_window_icon(hwnd: isize, scale: f32, render: impl Fn(u32) -> Vec<u8>) {
+    use std::collections::BTreeMap;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SendMessageW, WM_GETICON, WM_SETICON,
+        CreateIconFromResourceEx, HICON, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SendMessageW, WM_GETICON, WM_SETICON,
     };
-    struct Icons {
-        hwnd: isize,
-        sizes: (u32, u32),
-        small: HICON,
-        big: HICON,
-    }
+    use windows::core::Owned;
+
+    // WM_SETICON 只借用句柄。主窗口和设置窗口可能同时使用不同尺寸，按像素缓存至 UI 线程退出。
     thread_local! {
-        static ICONS: std::cell::RefCell<Option<Icons>> = const { std::cell::RefCell::new(None) };
+        static ICONS: std::cell::RefCell<BTreeMap<u32, Owned<HICON>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     }
-    let hwnd_ = HWND(hwnd as *mut core::ffi::c_void);
-    let sizes = ((16.0 * scale).round().max(16.0) as u32, (32.0 * scale).round().max(32.0) as u32);
-    let create = |px: u32| -> Option<HICON> {
+    let icon_for = |px: u32| -> Option<HICON> {
+        if let Some(icon) = ICONS.with(|icons| icons.borrow().get(&px).map(|icon| **icon)) {
+            return Some(icon);
+        }
         let mut png = Vec::new();
         image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &render(px), px, px, image::ExtendedColorType::Rgba8).ok()?;
         // 0x00030000：图标资源格式版本；尺寸与 PNG 一致，系统不再缩放
-        unsafe { CreateIconFromResourceEx(&png, true, 0x0003_0000, px as i32, px as i32, LR_DEFAULTCOLOR) }.ok()
+        let icon = unsafe { CreateIconFromResourceEx(&png, true, 0x0003_0000, px as i32, px as i32, LR_DEFAULTCOLOR) }.ok()?;
+        ICONS.with(|icons| icons.borrow_mut().insert(px, unsafe { Owned::new(icon) }));
+        Some(icon)
     };
-    let set = |kind: u32, icon: HICON| unsafe { SendMessageW(hwnd_, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize))) };
-    ICONS.with(|cell| {
-        let mut cur = cell.borrow_mut();
-        if let Some(c) = cur.as_ref().filter(|c| c.hwnd == hwnd && c.sizes == sizes) {
-            let small = unsafe { SendMessageW(hwnd_, WM_GETICON, Some(WPARAM(ICON_SMALL as usize)), None) };
-            if small.0 != c.small.0 as isize {
-                set(ICON_BIG, c.big);
-                set(ICON_SMALL, c.small);
-            }
-            return;
-        }
-        let (Some(small), Some(big)) = (create(sizes.0), create(sizes.1)) else { return };
-        // 先设大图标再设小图标（只设大的时系统会自己把它缩成小的）
-        set(ICON_BIG, big);
-        set(ICON_SMALL, small);
-        if let Some(old) = cur.replace(Icons { hwnd, sizes, small, big }) {
-            unsafe {
-                let _ = DestroyIcon(old.small);
-                let _ = DestroyIcon(old.big);
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    // 先设大图标再检查小图标（只设大的时系统会自己把它缩成小的）
+    for (kind, base) in [(ICON_BIG, 32.0), (ICON_SMALL, 16.0)] {
+        let Some(icon) = icon_for((base * scale.max(1.0)).round() as u32) else { continue };
+        let kind = Some(WPARAM(kind as usize));
+        unsafe {
+            if SendMessageW(hwnd, WM_GETICON, kind, None).0 != icon.0 as isize {
+                SendMessageW(hwnd, WM_SETICON, kind, Some(LPARAM(icon.0 as isize)));
             }
         }
-    });
+    }
 }
 
 /// 窗口所在显示器的刷新率（Hz）；取不到时 None

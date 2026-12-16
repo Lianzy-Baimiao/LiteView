@@ -460,7 +460,7 @@ pub(crate) fn decode_options(s: &Settings) -> Options {
 }
 
 fn app_icon() -> egui::IconData {
-    let img = crate::ui::icons::rasterize_color(include_str!("../../assets/app.svg"), 64);
+    let img = crate::ui::icons::app_icon_rgba(64);
     egui::IconData { rgba: img, width: 64, height: 64 }
 }
 
@@ -756,7 +756,7 @@ fn refresh_hz(hwnd: Option<isize>) -> Option<f32> {
 pub(crate) fn window_icon(hwnd: Option<isize>, scale: f32) {
     #[cfg(windows)]
     if let Some(h) = hwnd {
-        crate::platform::windows::ensure_window_icon(h, scale, |px| crate::ui::icons::rasterize_color(include_str!("../../assets/app.svg"), px));
+        crate::platform::windows::ensure_window_icon(h, scale, crate::ui::icons::app_icon_rgba);
     }
 }
 

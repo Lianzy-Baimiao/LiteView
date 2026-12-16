@@ -56,6 +56,17 @@ pub fn rasterize(svg: &str, px: u32) -> ColorImage {
     ColorImage::new([px as usize, px as usize], pixels)
 }
 
+/// 标题栏和小图标用简化的双峰轮廓，避免缩小时山脊与太阳混在一起。
+pub fn app_icon_rgba(px: u32) -> Vec<u8> {
+    let svg = match px {
+        ..=16 => include_str!("../../assets/app-16.svg"),
+        17..=24 => include_str!("../../assets/app-24.svg"),
+        25..=48 => include_str!("../../assets/app-32.svg"),
+        _ => include_str!("../../assets/app.svg"),
+    };
+    rasterize_color(svg, px)
+}
+
 /// 彩色 SVG（程序图标）→ RGBA（非预乘）
 pub fn rasterize_color(svg: &str, px: u32) -> Vec<u8> {
     let mut out = vec![0u8; (px * px * 4) as usize];

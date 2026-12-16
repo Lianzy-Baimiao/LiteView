@@ -1,21 +1,20 @@
-//! 从 assets/app.svg 生成 ICO、PNG 和 ICNS：`cargo run --example icon`。
+//! 从 assets 下的多尺寸程序图标生成 ICO、PNG 和 ICNS：`cargo run --example icon`。
 
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::ImageEncoder;
 
 fn main() {
-    let svg = std::fs::read_to_string("assets/app.svg").expect("assets/app.svg");
-    let frames: Vec<IcoFrame> = [16u32, 20, 24, 32, 40, 48, 64, 128, 256]
+    let frames: Vec<IcoFrame> = [16u32, 20, 24, 32, 40, 48, 64, 80, 96, 128, 256]
         .iter()
         .map(|&px| {
-            let rgba = liteview::ui::icons::rasterize_color(&svg, px);
+            let rgba = liteview::ui::icons::app_icon_rgba(px);
             IcoFrame::as_png(&rgba, px, px, image::ExtendedColorType::Rgba8).expect("encode frame")
         })
         .collect();
     let f = std::fs::File::create("assets/app.ico").expect("create app.ico");
     IcoEncoder::new(f).encode_images(&frames).expect("write app.ico");
     let png = |px| {
-        let rgba = liteview::ui::icons::rasterize_color(&svg, px);
+        let rgba = liteview::ui::icons::app_icon_rgba(px);
         let mut bytes = Vec::new();
         image::codecs::png::PngEncoder::new(&mut bytes).write_image(&rgba, px, px, image::ExtendedColorType::Rgba8).expect("encode PNG");
         bytes

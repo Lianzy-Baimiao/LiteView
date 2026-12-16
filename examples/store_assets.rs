@@ -1,11 +1,11 @@
-//! Regenerate MSIX assets from the same vector used by the application's window icon.
+//! Regenerate MSIX assets from the same vectors used by the application's window icon.
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packaging/msix/Assets"));
     std::fs::create_dir_all(&output)?;
     let save = |name: String, px: u32| -> Result<(), Box<dyn std::error::Error>> {
-        let pixels = liteview::ui::icons::rasterize_color(include_str!("../assets/app.svg"), px);
+        let pixels = liteview::ui::icons::app_icon_rgba(px);
         image::save_buffer(output.join(name), &pixels, px, px, image::ColorType::Rgba8)?;
         Ok(())
     };
