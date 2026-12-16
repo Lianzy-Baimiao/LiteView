@@ -69,7 +69,13 @@ impl App {
             self.canvas = rect;
         }
         let floating_image = image.is_some() && self.floating_frameless(&ctx) && !self.modal_open();
-        let image_wanted = floating_image && self.shown.is_some_and(|shown| shown.translucent);
+        if image.is_some() {
+            self.advance_animation(&ctx);
+        }
+        let image_wanted = floating_image && match &mut self.tex {
+            Tex::Anim { frames, .. } => frames.translucent(),
+            _ => self.shown.is_some_and(|shown| shown.translucent),
+        };
         let opacity = self.settings.background_opacity.filter(|_| floating_image && self.settings.background == Background::Custom);
         let margin_wanted = opacity.is_some_and(|percent| percent < 100) && image.is_some_and(|(_, bounds)| !bounds.contains_rect(rect));
         let can = self.see_through_avail == SeeThrough::Yes;
@@ -192,6 +198,36 @@ impl App {
         format == "SVG"
     }
 
+    // 绘制背景之前决定这一帧，流式解码没跟上时仍用屏幕上的帧。
+    fn advance_animation(&mut self, ctx: &egui::Context) {
+        let Tex::Anim { decoded, frames, .. } = &mut self.tex else { return };
+        let crate::decode::Content::Animation { delays, .. } = &decoded.content else { return };
+        let result = (|| {
+            if let Some(play) = &mut self.play {
+                if frames.request(play.index, play.playing)?
+                    && let Some(wait) = play.tick(Instant::now(), |i| delays[i])
+                {
+                    // egui 会从延时里减去预计的一帧时间（提前醒），醒来时离换帧还差一截，就要多画一次旧帧；
+                    // 先加回去，到点才醒
+                    let early = Duration::try_from_secs_f32(ctx.input(|i| i.predicted_dt)).unwrap_or_default();
+                    ctx.request_repaint_after(wait + early);
+                }
+                if !frames.request(play.index, play.playing)? {
+                    play.buffering();
+                }
+            }
+            Ok::<_, crate::decode::Error>(())
+        })();
+        if let Err(e) = result {
+            if let Some(play) = &mut self.play {
+                play.playing = false;
+            }
+            log::warn!("动图解码失败：{e:?}");
+            // 只提示一次；后续保留最后一张已解出的画面。
+            self.show_toast(tr().err_corrupt);
+        }
+    }
+
     fn paint_image(&mut self, ctx: &egui::Context, painter: &egui::Painter, img_rect: Rect) {
         let (xf, zoom, settled) = (self.view.xf, self.view.zoom, !self.view.animating());
         let nearest = self.settings.nearest_above as f32 / 100.0;
@@ -218,34 +254,9 @@ impl App {
             Tex::None => {}
             Tex::Still(_) if covered => {}
             Tex::Still(t) => t.paint(ctx, painter, img_rect, zoom, xf, nearest, settled),
-            Tex::Anim { decoded, tex, frames } => {
-                let crate::decode::Content::Animation { delays, .. } = &decoded.content else { return };
-                let result = (|| {
-                    if let Some(play) = &mut self.play {
-                        if frames.request(play.index, play.playing)?
-                            && let Some(wait) = play.tick(Instant::now(), |i| delays[i])
-                        {
-                            // egui 会从延时里减去预计的一帧时间（提前醒），醒来时离换帧还差一截，就要多画一次旧帧；
-                            // 先加回去，到点才醒
-                            let early = Duration::try_from_secs_f32(ctx.input(|i| i.predicted_dt)).unwrap_or_default();
-                            ctx.request_repaint_after(wait + early);
-                        }
-                        if !frames.request(play.index, play.playing)? {
-                            play.buffering();
-                        }
-                    }
-                    Ok::<_, crate::decode::Error>(())
-                })();
+            Tex::Anim { tex, frames, .. } => {
                 let (index, image) = frames.displayed();
                 tex.paint(painter, img_rect, xf, index, image, zoom >= nearest);
-                if let Err(e) = result {
-                    if let Some(play) = &mut self.play {
-                        play.playing = false;
-                    }
-                    log::warn!("动图解码失败：{e:?}");
-                    // 只提示一次；后续保留最后一张已解出的画面。
-                    self.show_toast(tr().err_corrupt);
-                }
             }
         }
         if let Some((mesh, _)) = sharp {
@@ -906,6 +917,26 @@ mod drag_tests {
         assert_eq!(painted_outline(&mut canvas), None);
         assert_eq!(canvas.app.native_frame.unwrap().0, WindowFrame::System);
         unsafe { DestroyWindow(window) }.unwrap();
+    }
+
+    #[test]
+    fn borderless_animation_tracks_the_displayed_frame_in_both_directions() {
+        use crate::decode::{Content, Frame};
+        let mut c = Canvas::new(300, 200, 1.0);
+        c.app.settings.window.borderless = true;
+        c.app.settings.anim_autoplay = false;
+        c.app.see_through_avail = SeeThrough::Yes;
+        let opaque = image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 255]));
+        let mut decoded = crate::decode::from_rgba(opaque.clone(), "GIF");
+        decoded.info.has_alpha = true;
+        let delay = Duration::from_millis(100);
+        let frames = [opaque, image::RgbaImage::new(2, 2)].into_iter().map(|image| Frame { image: image.into(), delay }).collect();
+        decoded.content = Content::Animation { frames, delays: vec![delay; 2], plays: None, source: None };
+        c.app.show_pasted(decoded);
+        for index in [0, 1, 0, 1] {
+            c.app.play.as_mut().unwrap().seek(index);
+            assert_eq!(see_through_after_frame(&mut c), index == 1);
+        }
     }
 
     #[test]

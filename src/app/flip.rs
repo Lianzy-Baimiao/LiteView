@@ -1,5 +1,5 @@
 //! 连续翻页：按住 ← → / PgUp PgDn，或按住工具栏、窗口边上的翻页按钮。按下立刻翻一张；按住半秒后开始连续翻，
-//! 每张显示出来后停 0.3 秒再翻（大图要等解码完，不会还没看到就跳过）。系统的按键重复（约每秒 30 次）不用，太快看不清。
+//! 每张显示出来后默认停 0.3 秒再翻（大图要等解码完，不会还没看到就跳过）。系统的按键重复（约每秒 30 次）不用，太快看不清。
 //! 循环翻回第一张 / 最后一张时多停一会儿，让人看到翻页提示；不循环时到头就停。
 
 use std::time::{Duration, Instant};
@@ -8,8 +8,6 @@ use super::App;
 
 /// 按住多久开始连续翻
 pub(crate) const DELAY: Duration = Duration::from_millis(500);
-/// 连续翻时每张至少显示多久
-pub(crate) const STEP: Duration = Duration::from_millis(300);
 /// 循环到另一头后多停一会儿
 pub(crate) const WRAP_PAUSE: Duration = Duration::from_millis(1200);
 /// 新图还没显示出来时，隔多久再看一次
@@ -48,11 +46,12 @@ pub(crate) struct Flip {
 
 impl Flip {
     /// 这一帧要不要翻、往哪翻；ready = 当前图已经显示出来（或已报错）
-    pub(crate) fn tick(&mut self, now: Instant, ready: bool) -> Option<isize> {
+    pub(crate) fn tick(&mut self, now: Instant, ready: bool, interval_ms: u32) -> Option<isize> {
+        let interval = Duration::from_millis(u64::from(interval_ms));
         let (pressed, held) = (self.pressed.take(), self.held.take());
         if let Some(d) = pressed {
             // 按下立刻翻；还按着就从这张显示出来起计时
-            self.hold = (held == Some(d)).then_some(Hold { dir: d, shown: None, wait: DELAY });
+            self.hold = (held == Some(d)).then_some(Hold { dir: d, shown: None, wait: DELAY.max(interval) });
             return Some(d);
         }
         let Some(h) = self.hold.as_mut().filter(|h| Some(h.dir) == held) else {
@@ -67,7 +66,7 @@ impl Flip {
             return None;
         }
         h.shown = None;
-        h.wait = STEP;
+        h.wait = interval;
         Some(h.dir)
     }
 
@@ -96,7 +95,7 @@ impl App {
     pub(crate) fn flip_tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let ready = self.cur.as_ref().is_some_and(|c| c.loaded.is_some() || c.preview.is_some());
-        if let Some(d) = self.flip.tick(now, ready) {
+        if let Some(d) = self.flip.tick(now, ready, self.settings.flip_interval_ms) {
             let nav = self.navigate(d);
             log::debug!("翻页 {d:+}：{nav:?}，第 {} / {} 张", self.folder.index + 1, self.folder.len());
             self.flip.moved(nav);
@@ -119,7 +118,29 @@ mod tests {
     fn frame(f: &mut Flip, t: Instant, pressed: Option<isize>, held: Option<isize>, ready: bool) -> Option<isize> {
         f.pressed = pressed;
         f.held = held;
-        f.tick(t, ready)
+        f.tick(t, ready, 300)
+    }
+
+    #[test]
+    fn custom_interval_respects_decode_delay_and_wrap_pause() {
+        use crate::settings::Settings;
+        assert_eq!(Settings::parse("{}").unwrap().0.flip_interval_ms, 300);
+        for (value, expected) in [(0, 100), (1500, 1500), (9000, 2000)] {
+            let text = serde_json::json!({ "flip_interval_ms": value }).to_string();
+            assert_eq!(Settings::parse(&text).unwrap().0.flip_interval_ms, expected);
+        }
+        let t = Instant::now();
+        let mut f = Flip { pressed: Some(1), held: Some(1), ..Default::default() };
+        assert_eq!(f.tick(t, true, 1500), Some(1));
+        f.held = Some(1);
+        assert_eq!(f.tick(t + ms(200), true, 1500), None);
+        assert_eq!(f.due(t), Some(t + ms(1700)));
+        f.held = Some(1);
+        assert_eq!(f.tick(t + ms(1700), true, 1500), Some(1));
+        f.moved(Nav::Wrapped);
+        f.held = Some(1);
+        assert_eq!(f.tick(t + ms(1800), true, 1500), None);
+        assert_eq!(f.due(t), Some(t + ms(3300)));
     }
 
     #[test]

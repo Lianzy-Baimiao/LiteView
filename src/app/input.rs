@@ -116,12 +116,12 @@ mod tests {
         let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
         let now = Instant::now();
         press(&mut app, &ctx, Modifiers::NONE, Key::PageDown);
-        assert_eq!(app.flip.tick(now, true), None);
+        assert_eq!(app.flip.tick(now, true, app.settings.flip_interval_ms), None);
         let modifiers = Modifiers::COMMAND;
         let key = |pressed, repeat| Event::Key { key: Key::J, physical_key: None, pressed, repeat, modifiers };
         let mut frame = |events, millis| {
             let _ = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| app.keyboard(ui.ctx()));
-            app.flip.tick(now + Duration::from_millis(millis), true)
+            app.flip.tick(now + Duration::from_millis(millis), true, app.settings.flip_interval_ms)
         };
         assert_eq!(frame(vec![Event::ModifiersChanged(modifiers), key(true, false)], 0), Some(1));
         assert_eq!(frame(vec![key(true, true)], 10), None);

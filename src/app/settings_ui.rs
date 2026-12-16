@@ -394,6 +394,7 @@ impl App {
                 ui.label(RichText::new(t.s_wheel_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
                 widgets::checkbox(ui, &mut s.reverse_zoom, t.s_reverse_zoom);
                 widgets::checkbox(ui, &mut s.reverse_navigation, t.s_reverse_navigation);
+                row(ui, t.s_flip_interval, |ui| number(ui, &mut s.flip_interval_ms, 100.0..=2000.0));
                 sort_rows(ui, s);
                 row(ui, t.s_preload, |ui| number(ui, &mut s.preload, 0.0..=3.0));
                 row(ui, t.s_cache, |ui| number(ui, &mut s.cache_mb, 128.0..=4096.0));

@@ -201,6 +201,7 @@ pub struct Settings {
     pub custom_crop: [u16; 2],
     pub reverse_zoom: bool,
     pub reverse_navigation: bool,
+    pub flip_interval_ms: u32,
     pub smooth_zoom: bool,
     /// 放大超过这个比例（%）改用最近邻，看清每个像素
     pub nearest_above: u32,
@@ -297,6 +298,7 @@ impl Default for Settings {
             custom_crop: [21, 9],
             reverse_zoom: false,
             reverse_navigation: false,
+            flip_interval_ms: 300,
             smooth_zoom: true,
             nearest_above: 400,
             background: Background::Theme,
@@ -406,6 +408,7 @@ impl Settings {
             s.redact_override = serde_json::from_value::<[u8; 3]>(rgb.clone()).ok().filter(|&color| color != [0; 3]);
         }
         s.shortcuts.validate();
+        s.flip_interval_ms = s.flip_interval_ms.clamp(100, 2000);
         s.background_opacity = s.background_opacity.map(|percent| percent.min(100));
         if s.custom_crop.contains(&0) {
             s.custom_crop = Self::default().custom_crop;

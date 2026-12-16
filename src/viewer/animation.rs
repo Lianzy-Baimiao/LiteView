@@ -154,6 +154,8 @@ pub struct AnimationFrames {
     stream: Option<FrameStream>,
     displayed: (usize, Arc<RgbaImage>),
     failed: Option<usize>,
+    // 仅在无边框查看时按需检查，一帧最多一次。缓存跟随时间轴，不持有帧像素。
+    alpha: Vec<Option<bool>>,
 }
 
 impl AnimationFrames {
@@ -163,7 +165,7 @@ impl AnimationFrames {
             _ => None,
         };
         let displayed = (0, decoded.first_image().clone());
-        Self { decoded, stream: source.map(|s| FrameStream::new(s, move || ctx.request_repaint())), displayed, failed: None }
+        Self { decoded, stream: source.map(|s| FrameStream::new(s, move || ctx.request_repaint())), displayed, failed: None, alpha: Vec::new() }
     }
 
     /// playing：在播放，后台提前解后面的帧；暂停时只解要显示的这一帧
@@ -198,6 +200,17 @@ impl AnimationFrames {
             return Ok(false);
         }
         Err(Error::Corrupt("animation frame unavailable".into()))
+    }
+
+    pub fn translucent(&mut self) -> bool {
+        let (index, image) = &self.displayed;
+        if *index == 0 || !self.decoded.info.has_alpha {
+            return self.decoded.info.translucent;
+        }
+        if *index >= self.alpha.len() {
+            self.alpha.resize(index + 1, None);
+        }
+        *self.alpha[*index].get_or_insert_with(|| crate::decode::has_translucent_pixels(image))
     }
 
     pub fn displayed(&self) -> (usize, &RgbaImage) {
