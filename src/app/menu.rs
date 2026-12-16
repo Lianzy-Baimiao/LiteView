@@ -139,6 +139,11 @@ impl App {
                 }
                 ui.close();
             }
+            let refresh = self.settings.shortcuts.view(Action::RefreshFolder);
+            if item(ui, t.keys_refresh_folder, refresh, self.folder.dir().is_some() && !self.folder.scanning()) {
+                self.refresh_folder(ui.ctx());
+                ui.close();
+            }
             if crate::platform::has_open_with() && item(ui, t.open_with, String::new(), has_file) {
                 if let Some(cur) = &self.cur {
                     crate::platform::open_with(&cur.path);

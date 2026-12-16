@@ -233,6 +233,13 @@ impl App {
         self.loader.wake();
     }
 
+    /// 手动重新读取文件列表和资源管理器顺序。正在扫描时复用本轮结果。
+    pub(crate) fn refresh_folder(&mut self, ctx: &egui::Context) {
+        if !self.folder.scanning() {
+            self.folder.rescan(self.settings.order(), Some(ctx.clone()));
+        }
+    }
+
     /// 监听当前文件夹：列表变化时重新扫描；图片被外部修改后丢掉缓存，当前图重新载入
     pub(crate) fn poll_watch(&mut self, ctx: &egui::Context) {
         let dir = self.cur.as_ref().filter(|c| !c.clipboard).and_then(|_| self.folder.dir()).map(PathBuf::from);

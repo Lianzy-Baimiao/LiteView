@@ -59,7 +59,13 @@ fn sort_rows(ui: &mut Ui, s: &mut Settings) {
         None => {
             s.sort_explorer = true;
             // 和「省电模式」的说明一样：整页宽、自动换行
-            ui.label(RichText::new(t.s_sort_explorer_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
+            let key = s.shortcuts.view(crate::shortcuts::Action::RefreshFolder);
+            let mut hint = t.s_sort_explorer_hint.to_owned();
+            if !key.is_empty() {
+                hint.push(' ');
+                hint.push_str(&fill(t.s_sort_refresh, &[&key]));
+            }
+            ui.label(RichText::new(hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
             ui.add_space(6.0);
         }
         Some(key) => {

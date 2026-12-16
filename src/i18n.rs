@@ -244,6 +244,8 @@ strings! {
     s_keys: "快捷键", "Shortcuts";
     keys_first: "第一张", "First image";
     keys_last: "最后一张", "Last image";
+    keys_refresh_folder: "刷新文件夹顺序", "Refresh folder order";
+    s_sort_refresh: "更改排序后，按 {} 刷新。", "Press {} to refresh after changing the order.";
     keys_play: "播放 / 暂停", "Play / pause";
     keys_smaller: "减小画笔", "Decrease brush size";
     keys_larger: "增大画笔", "Increase brush size";

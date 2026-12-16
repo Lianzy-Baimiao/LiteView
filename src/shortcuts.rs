@@ -134,7 +134,7 @@ macro_rules! actions {
 }
 
 use Key::{
-    A, ArrowLeft, ArrowRight, B, C, CloseBracket, Comma, Delete, E, End, Enter, Equals, F2, F11, G, Home, I, M, Minus, Num0, Num1, O,
+    A, ArrowLeft, ArrowRight, B, C, CloseBracket, Comma, Delete, E, End, Enter, Equals, F2, F5, F11, G, Home, I, M, Minus, Num0, Num1, O,
     OpenBracket, P, PageDown, PageUp, Period, Plus, R, S, Space, T, U, V, W, X, Y, Z,
 };
 
@@ -143,6 +143,7 @@ actions! {
     Next, next, View, [Chord::plain(ArrowRight), Chord::plain(PageDown)];
     First, keys_first, View, [Chord::plain(Home)];
     Last, keys_last, View, [Chord::plain(End)];
+    RefreshFolder, keys_refresh_folder, View, [Chord::plain(F5)];
     ZoomIn, zoom_in, Both, [Chord::ctrl(Equals), Chord::ctrl(Plus), Chord::plain(Plus), Chord::plain(Equals)];
     ZoomOut, zoom_out, Both, [Chord::ctrl(Minus), Chord::plain(Minus)];
     Fit, fit, Both, [Chord::ctrl(Num0)];
@@ -248,12 +249,14 @@ impl Shortcuts {
     pub(crate) fn keys(&self, mode: Mode, action: Action) -> &[Chord] {
         match self.0.iter().find(|b| b.mode == mode && b.action == action) {
             Some(b) => std::slice::from_ref(&b.chord),
+            // 升级前把 F5 绑给了其它操作时优先保留原绑定，仍可从文件菜单刷新。
+            None if action == Action::RefreshFolder && self.0.iter().any(|b| b.mode == mode && b.chord == Chord::plain(F5)) => &[],
             None => action.defaults(),
         }
     }
 
     pub(crate) fn view(&self, action: Action) -> String {
-        self.keys(Mode::View, action)[0].label()
+        self.keys(Mode::View, action).first().map_or_else(String::new, |key| key.label())
     }
     pub(crate) fn edit(&self, action: Action) -> String {
         self.keys(Mode::Edit, action)[0].label()
@@ -345,7 +348,7 @@ impl Shortcuts {
                     return true;
                 }
                 let repeat = matches!(event, Event::Key { repeat: true, .. });
-                if !(repeat && matches!(action, Action::Previous | Action::Next)) && !actions.contains(&action) {
+                if !(repeat && matches!(action, Action::Previous | Action::Next | Action::RefreshFolder)) && !actions.contains(&action) {
                     actions.push(action);
                 }
                 false
@@ -462,6 +465,17 @@ mod tests {
         assert_eq!(loaded.shortcuts, shortcuts);
         shortcuts.reset(mode);
         assert_eq!(shortcuts, Shortcuts::default());
+    }
+
+    #[test]
+    fn custom_f5_from_older_versions_takes_precedence_until_reset() {
+        let mode = Mode::View;
+        let mut keys = Shortcuts(vec![Binding { mode, action: Action::Info, chord: Chord::plain(F5) }]);
+        keys.validate();
+        assert_eq!(keys.lookup(mode, Chord::plain(F5)), Some(Action::Info));
+        assert!(keys.view(Action::RefreshFolder).is_empty());
+        keys.assign(mode, Action::Info, None).unwrap();
+        assert_eq!(keys.lookup(mode, Chord::plain(F5)), Some(Action::RefreshFolder));
     }
 
     #[test]

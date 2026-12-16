@@ -33,6 +33,7 @@ impl App {
                 }
                 Action::First => self.go(0),
                 Action::Last => self.go(self.folder.len().saturating_sub(1)),
+                Action::RefreshFolder => self.refresh_folder(ctx),
                 Action::Play | Action::FramePrev | Action::FrameNext => {
                     if let Some(play) = &mut self.play {
                         if action == Action::Play {
@@ -104,6 +105,36 @@ mod tests {
         ];
         let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| app.keyboard(ui.ctx()));
         out.viewport_output.remove(&ViewportId::ROOT).map(|v| v.commands).unwrap_or_default()
+    }
+
+    #[test]
+    fn refresh_rescans_the_folder_without_changing_the_image_or_rotation() {
+        use crate::viewer::folder::Folder;
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, sort_explorer: false, preload: 0, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        let dir = std::env::temp_dir().join(format!("liteview-refresh-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let first = dir.join("1.png");
+        let current = dir.join("2.png");
+        std::fs::write(&first, []).unwrap();
+        std::fs::write(&current, []).unwrap();
+        app.folder = Folder::single(current.clone());
+        app.view.xf.rotate(true);
+        press(&mut app, &ctx, Modifiers::NONE, Key::F5);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.folder.scanning() {
+            assert!(Instant::now() < deadline);
+            app.poll_loader(&ctx);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(app.folder.files, [first.clone(), current.clone()]);
+        assert_eq!(app.folder.index, 1);
+        assert_eq!(app.view.xf.rotation, 1);
+        std::fs::remove_file(first).unwrap();
+        std::fs::remove_file(current).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
