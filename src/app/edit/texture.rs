@@ -10,7 +10,7 @@ use image::RgbaImage;
 use crate::editor::IRect;
 use crate::editor::history::Doc;
 use crate::editor::resample::{self, Axis, Filter};
-use crate::viewer::texture::{Tile, paint_tiles, update_tiles, upload};
+use crate::viewer::texture::{Tile, paint_tiles_rotated, update_tiles, upload};
 use crate::viewer::view::Transform;
 
 /// 缩小显示的图：zoom 下准确尺寸
@@ -93,7 +93,7 @@ impl EditTextures {
 
     /// 画到 rect（图片在屏幕上的矩形）；settled = 缩放没有在动画中
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, img: &Arc<RgbaImage>, rect: Rect, zoom: f32, nearest_above: f32, settled: bool) {
+    pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, img: &Arc<RgbaImage>, rect: Rect, zoom: f32, nearest_above: f32, settled: bool, angle: f32) {
         let max = ctx.input(|i| i.max_texture_side) as u32;
         let (tw, th) = target(img, zoom);
         let fits = zoom < 0.999 && tw <= max && th <= max && u64::from(tw) * u64::from(th) <= 40_000_000;
@@ -116,8 +116,9 @@ impl EditTextures {
             }
             if let Some(e) = &self.exact {
                 // 准确尺寸时 1:1 显示；缩放在变时拉伸旧的
-                let r = if same(e.zoom) { Rect::from_min_size(rect.min, vec2(e.size[0] as f32, e.size[1] as f32) / ctx.pixels_per_point()) } else { rect };
-                crate::viewer::texture::quad(painter, e.tex.id(), r, Transform::default(), [0.0, 0.0, 1.0, 1.0], Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+                let r = if angle == 0.0 && same(e.zoom) { Rect::from_min_size(rect.min, vec2(e.size[0] as f32, e.size[1] as f32) / ctx.pixels_per_point()) } else { rect };
+                let mesh = crate::viewer::texture::quad_mesh(e.tex.id(), r, Transform::default(), [0.0, 0.0, 1.0, 1.0], Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+                crate::viewer::texture::paint_rotated(painter, mesh, rect.center(), angle);
                 return;
             }
         }
@@ -130,7 +131,7 @@ impl EditTextures {
             let s = std::mem::take(&mut self.stale);
             update_tiles(&mut self.tiles, img, s.x0, s.y0, s.x1, s.y1, nearest);
         }
-        paint_tiles(painter, &self.tiles, img.dimensions(), rect, Transform::default());
+        paint_tiles_rotated(painter, &self.tiles, img.dimensions(), rect, Transform::default(), angle);
     }
 
     /// 后台算好了：换上，并补上算的期间的改动

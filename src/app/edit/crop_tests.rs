@@ -72,6 +72,7 @@ impl Harness {
 
     fn set_ratio(&mut self, ratio: Ratio) {
         let label = match ratio {
+            Ratio::Custom(_) => crate::i18n::tr().crop_custom,
             Ratio::Free => crate::i18n::tr().crop_free,
             Ratio::Original => crate::i18n::tr().crop_original,
             Ratio::Photo => "3:2", Ratio::PhotoPortrait => "2:3",
@@ -136,6 +137,7 @@ fn choosing_or_repeating_a_preset_resets_to_the_whole_image() {
             let rect = h.ed().crop.as_ref().unwrap().rect;
             let (w, height) = match ratio {
                 Ratio::Free | Ratio::Original | Ratio::Landscape => (160, 120),
+                Ratio::Custom(_) => unreachable!(),
                 Ratio::Square => (120, 120),
                 Ratio::Photo => (160, 107),
                 Ratio::PhotoPortrait => (80, 120),
@@ -385,4 +387,32 @@ fn entering_crop_commits_floating_pixels_and_crop_is_a_separate_history_step() {
     h.key(Modifiers::COMMAND, Key::Z);
     assert_eq!(*h.ed().doc.image, h.original);
     assert!(!h.ed().doc.can_undo());
+}
+
+#[test]
+fn straighten_and_custom_ratio_preview_apply_and_undo_together() {
+    for width in [320.0, 1000.0] {
+        let mut h = Harness::new(vec2(width, 600.0), 1.0);
+        h.set_ratio(Ratio::Custom([21, 9]));
+        let swap = h.text_rect(crate::i18n::tr().crop_swap);
+        h.click(swap.center());
+        assert_eq!(h.app.settings.custom_crop, [9, 21]);
+        let before = h.ed().crop.as_ref().unwrap().rect;
+        let plus = h.text_rect("+1°");
+        h.click(plus.center());
+        assert_eq!(h.ed().crop.as_ref().unwrap().angle, 1.0);
+        assert_eq!(*h.ed().doc.image, h.original);
+        let reset = h.text_rect(crate::i18n::tr().reset_angle);
+        h.click(reset.center());
+        assert_eq!(h.ed().crop.as_ref().unwrap().rect, before);
+        h.click(plus.center());
+        let rect = h.ed().crop.as_ref().unwrap().rect;
+        let expected = crate::editor::straighten::render(&h.original, rect, 1.0);
+        h.key(Modifiers::NONE, Key::Enter);
+        assert_eq!(*h.ed().doc.image, expected);
+        h.key(Modifiers::COMMAND, Key::Z);
+        assert_eq!(*h.ed().doc.image, h.original);
+        h.key(Modifiers::COMMAND, Key::Y);
+        assert_eq!(*h.ed().doc.image, expected);
+    }
 }

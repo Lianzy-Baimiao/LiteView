@@ -394,6 +394,10 @@ impl App {
                 sort_rows(ui, s);
                 row(ui, t.s_preload, |ui| number(ui, &mut s.preload, 0.0..=3.0));
                 row(ui, t.s_cache, |ui| number(ui, &mut s.cache_mb, 128.0..=4096.0));
+                widgets::checkbox(ui, &mut s.toolbar_pinned, t.s_toolbar_pinned);
+                if s.toolbar_pinned {
+                    widgets::checkbox(ui, &mut s.hide_toolbar_fullscreen, t.s_hide_toolbar_fullscreen);
+                }
                 widgets::checkbox(ui, &mut s.thumbnail_strip, t.s_thumbnail_strip);
                 ui.label(RichText::new(t.s_thumbnail_strip_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
                 thumbnail_performance_hint(ui, s);

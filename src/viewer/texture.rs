@@ -164,13 +164,17 @@ impl StillTextures {
 
 /// 画分块纹理：size 是这一级图的尺寸，rect 是旋转后图片在屏幕上的矩形
 pub fn paint_tiles(painter: &Painter, tiles: &[Tile], size: (u32, u32), rect: Rect, xf: Transform) {
+    paint_tiles_rotated(painter, tiles, size, rect, xf, 0.0);
+}
+
+pub(crate) fn paint_tiles_rotated(painter: &Painter, tiles: &[Tile], size: (u32, u32), rect: Rect, xf: Transform, angle: f32) {
     let (lw, lh) = (size.0 as f32, size.1 as f32);
     let clip = painter.clip_rect();
     for t in tiles {
         let (u0, v0, u1, v1) = (t.x0 as f32 / lw, t.y0 as f32 / lh, t.x1 as f32 / lw, t.y1 as f32 / lh);
         let a = xf.map(rect, u0, v0);
         let b = xf.map(rect, u1, v1);
-        if !Rect::from_two_pos(a, b).intersects(clip) {
+        if angle == 0.0 && !Rect::from_two_pos(a, b).intersects(clip) {
             continue;
         }
         let [tw, th] = t.tex.size();
@@ -178,8 +182,19 @@ pub fn paint_tiles(painter: &Painter, tiles: &[Tile], size: (u32, u32), rect: Re
             pos2(t.pad_x as f32 / tw as f32, t.pad_y as f32 / th as f32),
             pos2((t.pad_x + t.x1 - t.x0) as f32 / tw as f32, (t.pad_y + t.y1 - t.y0) as f32 / th as f32),
         );
-        quad(painter, t.tex.id(), rect, xf, [u0, v0, u1, v1], uv);
+        let mesh = quad_mesh(t.tex.id(), rect, xf, [u0, v0, u1, v1], uv);
+        paint_rotated(painter, mesh, rect.center(), angle);
     }
+}
+
+pub(crate) fn paint_rotated(painter: &Painter, mut mesh: Mesh, center: egui::Pos2, angle: f32) {
+    if angle != 0.0 {
+        let rotation = egui::emath::Rot2::from_angle(angle.to_radians());
+        for vertex in &mut mesh.vertices {
+            vertex.pos = center + rotation * (vertex.pos - center);
+        }
+    }
+    painter.add(mesh);
 }
 
 /// 图上 [x0, x1) × [y0, y1) 变了：只重新上传各块纹理里对应的部分

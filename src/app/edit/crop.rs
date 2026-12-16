@@ -12,6 +12,33 @@ use crate::i18n::tr;
 
 pub(crate) struct Crop {
     pub rect: IRect,
+    pub angle: f32,
+    trim: bool,
+    // 用上一次手动调整的框计算拉直范围，避免反复移动滑块导致累积缩小。
+    pub(super) manual: IRect,
+}
+
+impl Crop {
+    pub(super) fn new(rect: IRect) -> Self {
+        Self { rect, manual: rect, angle: 0.0, trim: true }
+    }
+
+    pub(super) fn bounds(&self, full: IRect, ratio: Option<f32>) -> IRect {
+        if self.trim {
+            crate::editor::straighten::bounds(full.width(), full.height(), self.angle, ratio)
+        } else {
+            full
+        }
+    }
+
+    fn update(&mut self, full: IRect, ratio: Option<f32>) {
+        let bounds = self.bounds(full, ratio);
+        let fitted = crop::fit(IRect::full(self.manual.width().min(bounds.width()), self.manual.height().min(bounds.height())), ratio);
+        let (w, h) = (fitted.width(), fitted.height());
+        let x = ((self.manual.x0 + self.manual.x1 - w) / 2).clamp(bounds.x0, bounds.x1 - w);
+        let y = ((self.manual.y0 + self.manual.y1 - h) / 2).clamp(bounds.y0, bounds.y1 - h);
+        self.rect = IRect::from_size(x, y, w, h);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -33,6 +60,7 @@ fn hit_corner(rect: Rect, point: Pos2) -> Option<usize> {
 
 fn ratio_label(ratio: Ratio) -> &'static str {
     match ratio {
+        Ratio::Custom(_) => tr().crop_custom,
         Ratio::Free => tr().crop_free,
         Ratio::Original => tr().crop_original,
         Ratio::Square => "1:1",
@@ -50,7 +78,7 @@ impl App {
         self.edit_finalize(ed);
         ed.drag = None;
         let rect = ed.sel.take().map(|r| r.intersect(&ed.doc.full())).filter(|r| !r.is_empty()).unwrap_or(ed.doc.full());
-        ed.crop = Some(Crop { rect: crop::fit(rect, ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height())) });
+        ed.crop = Some(Crop::new(crop::fit(rect, ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height()))));
         ed.tool = Tool::Crop;
     }
 
@@ -60,7 +88,9 @@ impl App {
             self.begin_crop(ed);
         }
         ed.crop_ratio = ratio;
-        ed.crop = Some(Crop { rect: crop::fit(ed.doc.full(), ratio.resolve(ed.doc.width(), ed.doc.height())) });
+        let crop = ed.crop.as_mut().unwrap();
+        crop.manual = ed.doc.full();
+        crop.update(ed.doc.full(), ratio.resolve(ed.doc.width(), ed.doc.height()));
         ed.drag = None;
     }
 
@@ -77,7 +107,7 @@ impl App {
     pub(crate) fn apply_crop(&mut self, ed: &mut Editor) {
         let Some(crop) = ed.crop.take() else { return };
         self.cancel_crop(ed);
-        self.crop_to_rect(ed, crop.rect);
+        self.crop_to_rect(ed, crop.rect, crop.angle);
     }
 
     pub(crate) fn crop_props(&mut self, ui: &mut egui::Ui, ed: &mut Editor) {
@@ -87,8 +117,8 @@ impl App {
         ui.add_enabled_ui(!ed.saving, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().button_padding = vec2(8.0, 4.0);
-                ui.label(t.crop_ratio);
-                for ratio in Ratio::ALL {
+                ui.label(t.crop_ratio).on_hover_text(t.crop_hint);
+                for ratio in Ratio::ALL.into_iter().chain([Ratio::Custom(self.settings.custom_crop)]) {
                     let selected = ed.crop.is_some() && ed.crop_ratio == ratio;
                     if ui.selectable_label(selected, ratio_label(ratio)).clicked() {
                         self.set_crop_ratio(ed, ratio);
@@ -102,7 +132,26 @@ impl App {
                     } else if ui.button(t.crop_cancel).on_hover_text("Esc").clicked() {
                         self.cancel_crop(ed);
                     }
-                    ui.label(egui::RichText::new(t.crop_hint).size(13.0).color(weak));
+                    if let Some(crop) = &mut ed.crop {
+                        let previous = (crop.angle, crop.trim);
+                        ui.label(t.straighten);
+                        if ui.button("−1°").clicked() {
+                            crop.angle -= 1.0;
+                        }
+                        ui.spacing_mut().slider_width = 100.0;
+                        ui.add(egui::Slider::new(&mut crop.angle, -15.0..=15.0).step_by(0.1).fixed_decimals(1).suffix("°"));
+                        if ui.button("+1°").clicked() {
+                            crop.angle += 1.0;
+                        }
+                        if ui.button(t.reset_angle).clicked() {
+                            crop.angle = 0.0;
+                        }
+                        ui.checkbox(&mut crop.trim, t.trim_edges);
+                        crop.angle = (crop.angle.clamp(-15.0, 15.0) * 10.0).round() / 10.0;
+                        if previous != (crop.angle, crop.trim) {
+                            crop.update(ed.doc.full(), ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height()));
+                        }
+                    }
                 } else {
                     if ui.link(t.p_select_all).clicked() {
                         self.edit_select_all(ed);
@@ -113,6 +162,21 @@ impl App {
                     ui.label(egui::RichText::new(t.p_select_hint).size(13.0).color(weak));
                 }
             });
+            if ed.crop.is_some() && matches!(ed.crop_ratio, Ratio::Custom(_)) {
+                let mut pair = self.settings.custom_crop;
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::DragValue::new(&mut pair[0]).range(1..=u16::MAX));
+                    ui.label(":");
+                    ui.add(egui::DragValue::new(&mut pair[1]).range(1..=u16::MAX));
+                    if ui.button(t.crop_swap).clicked() {
+                        pair.swap(0, 1);
+                    }
+                });
+                if pair != self.settings.custom_crop {
+                    self.settings.custom_crop = pair;
+                    self.set_crop_ratio(ed, Ratio::Custom(pair));
+                }
+            }
         });
     }
 
@@ -128,7 +192,7 @@ impl App {
             CropAction::Corner(index)
         } else if irect_to_rect(from).contains(point) {
             CropAction::Move(point)
-        } else if irect_to_rect(ed.doc.full()).contains(point) {
+        } else if irect_to_rect(crop.bounds(ed.doc.full(), ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height()))).contains(point) {
             CropAction::New(point)
         } else {
             return;
@@ -139,14 +203,20 @@ impl App {
     pub(crate) fn crop_drag(&mut self, ed: &mut Editor, point: Pos2, shift: bool) {
         let Some(Drag::Crop { from, action }) = ed.drag else { return };
         let Some(crop) = &mut ed.crop else { return };
-        let (w, h) = (ed.doc.width(), ed.doc.height());
-        let ratio = ed.crop_ratio.resolve(w, h).or(shift.then_some(1.0));
-        crop.rect = match action {
-            CropAction::New(anchor) if anchor.distance_sq(point) < 1.0 => from,
-            CropAction::New(anchor) => crop::draw((anchor.x, anchor.y), (point.x, point.y), ratio, w, h),
-            CropAction::Move(grab) => crop::translate(from, (point.x - grab.x, point.y - grab.y), w, h),
-            CropAction::Corner(index) => crop::resize(from, index, (point.x, point.y), ratio, w, h),
+        let ratio = ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height());
+        let bounds = crop.bounds(ed.doc.full(), ratio);
+        let (w, h) = (bounds.width(), bounds.height());
+        let origin = vec2(bounds.x0 as f32, bounds.y0 as f32);
+        let local = point - origin;
+        let start = IRect::from_size(from.x0 - bounds.x0, from.y0 - bounds.y0, from.width(), from.height());
+        let ratio = ratio.or(shift.then_some(1.0));
+        let rect = match action {
+            CropAction::New(anchor) if anchor.distance_sq(point) < 1.0 => start,
+            CropAction::New(anchor) => crop::draw((anchor.x - origin.x, anchor.y - origin.y), (local.x, local.y), ratio, w, h),
+            CropAction::Move(grab) => crop::translate(start, (point.x - grab.x, point.y - grab.y), w, h),
+            CropAction::Corner(index) => crop::resize(start, index, (local.x, local.y), ratio, w, h),
         };
+        crop.rect = IRect::from_size(rect.x0 + bounds.x0, rect.y0 + bounds.y0, rect.width(), rect.height());
     }
 
     pub(crate) fn crop_overlay(&self, painter: &Painter, ed: &Editor) {

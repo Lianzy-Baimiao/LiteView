@@ -162,7 +162,7 @@ impl Editor {
             tool,
             prev_tool: tool,
             sel: None,
-            crop: (tool == Tool::Crop).then_some(crop::Crop { rect: IRect::full(dims.0, dims.1) }),
+            crop: (tool == Tool::Crop).then_some(crop::Crop::new(IRect::full(dims.0, dims.1))),
             crop_ratio: crate::editor::crop::Ratio::Original,
             floating: None,
             drag: None,

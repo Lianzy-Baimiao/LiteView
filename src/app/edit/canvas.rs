@@ -74,7 +74,9 @@ impl App {
         ed.tex.sync(&mut ed.doc);
         let nearest = self.settings.nearest_above as f32 / 100.0;
         let settled = !self.view.animating();
-        ed.tex.paint(&ctx, ui.painter(), &ed.doc.image, img_rect, self.view.zoom, nearest, settled);
+        let angle = ed.crop.as_ref().map_or(0.0, |crop| crop.angle);
+        let painter = ui.painter().with_clip_rect(rect.intersect(img_rect));
+        ed.tex.paint(&ctx, &painter, &ed.doc.image, img_rect, self.view.zoom, nearest, settled, angle);
         let resp = ui.interact(rect, ui.id().with("edit-canvas"), Sense::click_and_drag());
         self.edit_wheel(&ctx, &resp, size);
         self.edit_pointer(&ctx, &resp, ed);

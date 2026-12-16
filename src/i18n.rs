@@ -202,6 +202,8 @@ strings! {
     s_double_close: "关闭窗口", "Close window";
     s_preload: "预读前后几张", "Preload neighbors";
     s_cache: "缓存上限（MB）", "Cache limit (MB)";
+    s_toolbar_pinned: "始终显示底部工具栏", "Always show the bottom toolbar";
+    s_hide_toolbar_fullscreen: "全屏时自动隐藏工具栏", "Auto-hide toolbar in fullscreen";
     s_thumbnail_strip: "底部显示同文件夹缩略图", "Show folder thumbnails at the bottom";
     s_thumbnail_strip_hint: "鼠标移到底部显示；滚轮或拖动浏览，点击切图。仅按需加载，缓存不写入磁盘。", "Move the pointer to the bottom to show thumbnails. Scroll or drag to browse, and click to open. Thumbnails load on demand and stay in memory.";
     s_thumbnail_multi_hint: "性能提示：多窗口同时开启缩略图时，内存占用随窗口数增加，同时生成缩略图可能增加 CPU 负载。窗口较多时，建议按需关闭缩略图。", "Performance tip: Enabling thumbnails in multiple windows increases memory use with each window. Generating thumbnails simultaneously can increase CPU load. Consider turning thumbnails off when many windows are open.";
@@ -280,6 +282,11 @@ strings! {
     t_crop: "裁剪到选区", "Crop to selection";
     t_crop_tool: "裁剪", "Crop";
     crop_ratio: "裁剪比例", "Crop ratio";
+    crop_custom: "自定义", "Custom";
+    crop_swap: "交换宽高", "Swap width and height";
+    straighten: "拉直", "Straighten";
+    trim_edges: "自动裁去空白边缘", "Trim empty edges";
+    reset_angle: "重置角度", "Reset angle";
     crop_free: "自由", "Free";
     crop_original: "原图比例", "Original";
     crop_apply: "应用裁剪", "Apply crop";

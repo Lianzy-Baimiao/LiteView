@@ -11,6 +11,7 @@ pub mod resample;
 pub mod shape;
 pub mod smear;
 pub mod stroke;
+pub(crate) mod straighten;
 
 /// 撤销历史与实时效果的分块大小
 pub const TILE: u32 = 256;

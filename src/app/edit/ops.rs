@@ -227,19 +227,19 @@ impl App {
             self.switch_tool(ed, Tool::Select);
             return;
         };
-        self.crop_to_rect(ed, r);
+        self.crop_to_rect(ed, r, 0.0);
     }
 
-    /// 只提取原像素，不做重采样；独立裁剪框与裁剪到选区共享同一历史操作。
-    pub(crate) fn crop_to_rect(&mut self, ed: &mut Editor, r: IRect) {
+    /// 拉直与裁剪合为一次撤销，角度为零时直接提取原像素。
+    pub(crate) fn crop_to_rect(&mut self, ed: &mut Editor, r: IRect, angle: f32) {
         let r = r.intersect(&ed.doc.full());
-        if r.is_empty() || r == ed.doc.full() {
+        if r.is_empty() || (angle == 0.0 && r == ed.doc.full()) {
             return;
         }
         let k = self.view.zoom / self.ctx.pixels_per_point();
         let (cx, cy) = ((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0);
         self.view.offset += vec2(cx - ed.doc.width() as f32 / 2.0, cy - ed.doc.height() as f32 / 2.0) * k;
-        let img = ops::extract(&ed.doc.image, r);
+        let img = crate::editor::straighten::render(&ed.doc.image, r, angle);
         ed.doc.replace(img);
     }
 

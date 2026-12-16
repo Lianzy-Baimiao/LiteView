@@ -151,7 +151,13 @@ impl App {
                 f.rect = f.rect.translate(d * step);
             }
             if let Some(crop) = &mut ed.crop {
-                crop.rect = crate::editor::crop::translate(crop.rect, (d.x * step, d.y * step), ed.doc.width(), ed.doc.height());
+                let bounds = crop.bounds(ed.doc.full(), ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height()));
+                let r = crate::editor::crop::translate(crop.rect, (d.x * step, d.y * step), bounds.x1, bounds.y1);
+                let moved = crate::editor::IRect::from_size(r.x0.max(bounds.x0), r.y0.max(bounds.y0), r.width(), r.height());
+                if crop.rect != moved {
+                    crop.rect = moved;
+                    crop.manual = moved;
+                }
             }
         }
     }

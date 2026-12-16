@@ -195,6 +195,9 @@ pub struct Settings {
     pub ask_default_app: bool,
     pub fit_mode: FitMode,
     pub wheel: WheelAction,
+    pub toolbar_pinned: bool,
+    pub hide_toolbar_fullscreen: bool,
+    pub custom_crop: [u16; 2],
     pub reverse_zoom: bool,
     pub reverse_navigation: bool,
     pub smooth_zoom: bool,
@@ -287,6 +290,9 @@ impl Default for Settings {
             ask_default_app: true,
             fit_mode: FitMode::Fit,
             wheel: WheelAction::Zoom,
+            toolbar_pinned: false,
+            hide_toolbar_fullscreen: true,
+            custom_crop: [21, 9],
             reverse_zoom: false,
             reverse_navigation: false,
             smooth_zoom: true,
@@ -389,6 +395,9 @@ impl Settings {
             s.sort_explorer = s.sort == SortKey::Name && !s.sort_desc;
         }
         s.background_opacity = s.background_opacity.map(|percent| percent.min(100));
+        if s.custom_crop.contains(&0) {
+            s.custom_crop = Self::default().custom_crop;
+        }
         Ok((s, dropped))
     }
 

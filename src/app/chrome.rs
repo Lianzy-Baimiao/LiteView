@@ -44,11 +44,13 @@ impl App {
         }
         let on_dock = self.docked && (self.dock_hover || self.dock_popup || self.dock_seen.is_some_and(|t| t.elapsed() < DOCK_GRACE));
         // 菜单这时还没画：`ctx.any_popup_open()` 算不上它（见 `popup_open`）
-        let show = self.cur.is_some() && !blocked && (near || on_dock || (self.bar_shown && super::popup_open(ctx)));
+        let pinned = self.settings.toolbar_pinned && !(self.fullscreen && self.settings.hide_toolbar_fullscreen);
+        let show = self.cur.is_some() && !blocked && (pinned || near || on_dock || (self.bar_shown && super::popup_open(ctx)));
         self.bar_shown = show;
-        self.thumbnail_strip_ui(ctx, show);
+        // 固定工具栏时缩略图仍按悬停显示，避免整段浏览期间持续解码。
+        self.thumbnail_strip_ui(ctx, show && (!pinned || near || on_dock));
         if self.docked {
-            if show {
+            if show && !pinned {
                 // 鼠标在小窗口上时这个窗口收不到移动，过一会儿再看一次
                 ctx.request_repaint_after(DOCK_GRACE / 4);
             }
@@ -516,6 +518,28 @@ mod tests {
             app.chrome(ui.ctx());
         });
         app.bar_shown
+    }
+
+    #[test]
+    fn pinned_bar_respects_fullscreen_and_menu_visibility() {
+        let ctx = egui::Context::default();
+        let settings = Settings { toolbar_pinned: true, ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        play_gif(&mut app);
+        let visible = |app: &mut App| {
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                app.canvas = ui.max_rect();
+                app.chrome(ui.ctx());
+            });
+            app.bar_shown
+        };
+        assert!(visible(&mut app));
+        app.fullscreen = true;
+        assert!(!visible(&mut app));
+        app.settings.hide_toolbar_fullscreen = false;
+        assert!(visible(&mut app));
+        app.menu_open = true;
+        assert!(!visible(&mut app));
     }
 
     #[test]

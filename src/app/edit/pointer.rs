@@ -222,6 +222,11 @@ impl App {
                 ed.drag = Some(d);
                 self.commit_stroke(ed);
             }
+            Some(Drag::Crop { from, .. }) => {
+                if let Some(crop) = &mut ed.crop && crop.rect != from {
+                    crop.manual = crop.rect;
+                }
+            }
             // 只点了一下：不留选区
             Some(Drag::Select(_)) => ed.sel = ed.sel.filter(|s| s.width() > 1 && s.height() > 1),
             Some(Drag::Shape(_)) => self.shape_release(ed),
