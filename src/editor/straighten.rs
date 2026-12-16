@@ -16,8 +16,13 @@ pub(crate) fn bounds(w: u32, h: u32, angle: f32, ratio: Option<f32>) -> IRect {
     let inset = |total: u32, span: f64| {
         (((f64::from(total) - span) * 0.5).ceil() as u32).min((total - 1) / 2)
     };
-    let x = inset(w, max_height * aspect);
-    let y = inset(h, max_height);
+    // 偶数边长对称裁剪后至少剩两列（行），像素中心距中线 0.5 像素。
+    // 极窄比例下，另一边也要给这半个像素的投影留出空间。
+    let limit = |other: u32| {
+        if other.is_multiple_of(2) { (f64::from(other) - cos) / sin } else { f64::INFINITY }
+    };
+    let x = inset(w, (max_height * aspect).min(limit(h)));
+    let y = inset(h, max_height.min(limit(w)));
     IRect::new(x, y, w - x, h - y)
 }
 
@@ -85,6 +90,20 @@ mod tests {
                     let r = bounds(w, h, angle, ratio);
                     assert!(!r.is_empty());
                     assert!(render(&img, r, angle).pixels().all(|p| *p == img[(0, 0)]), "{w} {h} {angle} {r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn thin_even_images_keep_opaque_corners_after_auto_trim() {
+        for (w, h, ratio) in [(2, 5, 0.01), (5, 2, 100.0), (2, 300, 2.0 / 300.0), (300, 2, 150.0)] {
+            let img = RgbaImage::from_pixel(w, h, Rgba([11, 77, 143, 255]));
+            for angle in [-15.0, -1.0, 1.0, 15.0] {
+                for ratio in [None, Some(ratio)] {
+                    let r = bounds(w, h, angle, ratio);
+                    assert!(!r.is_empty());
+                    assert!(render(&img, r, angle).pixels().all(|p| p[3] == 255), "{w} {h} {angle} {r:?}");
                 }
             }
         }
