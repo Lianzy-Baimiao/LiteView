@@ -117,11 +117,11 @@ impl StillTextures {
         true
     }
 
-    /// 用已经在显卡上的纹理画到 rect（打印预览用；不上传、不改画布用的缩放缓存）：准确缩小的结果，否则最小的一级
+    /// 打印预览要完整画面。优先用准确缩小的结果，否则用最小的完整一级。
     pub fn paint_resident(&self, painter: &Painter, rect: Rect, xf: Transform) {
         if let Some(e) = &self.exact {
             quad(painter, e.tex.id(), rect, xf, [0.0, 0.0, 1.0, 1.0], Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
-        } else if let Some(lvl) = self.levels.iter().rev().find(|l| !l.tiles.is_empty()) {
+        } else if let Some(lvl) = self.levels.iter().rev().find(|l| !l.tiles.is_empty() && !l.tiled()) {
             paint_tiles(painter, &lvl.tiles, lvl.image.dimensions(), rect, xf);
         }
     }
@@ -141,6 +141,11 @@ impl StillTextures {
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect, zoom: f32, xf: Transform, nearest_above: f32, settled: bool) {
         if zoom < 0.999 && self.paint_exact(ctx, painter, rect, zoom, xf, settled) {
+            for level in &mut self.levels {
+                if level.tiled() {
+                    level.tiles.clear();
+                }
+            }
             return;
         }
         if self.levels.is_empty() {
@@ -153,12 +158,61 @@ impl StillTextures {
         let i = self.pick(zoom);
         let nearest = i == 0 && zoom >= nearest_above;
         let max_side = ctx.input(|inp| inp.max_texture_side).max(2048);
+        // 打印预览不能只显示画布上可见的几块。没有适应窗口预览时，额外留一张长边 ≤ 512 的全图。
+        if self.levels[i].tiled() && self.exact.is_none()
+            && let Some(last) = self.levels.last_mut()
+            && !last.tiled() && last.tiles.is_empty()
+        {
+            last.tiles = upload(ctx, &self.name, &last.image, max_side, false);
+        }
+        for (index, level) in self.levels.iter_mut().enumerate() {
+            if index != i && level.tiled() {
+                level.tiles.clear();
+            }
+        }
         let lvl = &mut self.levels[i];
-        if lvl.tiles.is_empty() || lvl.nearest != nearest {
+        if lvl.tiled() {
+            lvl.visible_tiles(ctx, &self.name, rect, painter.clip_rect(), xf, nearest);
+        } else if lvl.tiles.is_empty() || lvl.nearest != nearest {
             lvl.tiles = upload(ctx, &self.name, &lvl.image, max_side, nearest);
             lvl.nearest = nearest;
         }
         paint_tiles(painter, &lvl.tiles, lvl.image.dimensions(), rect, xf);
+    }
+}
+
+impl Level {
+    fn tiled(&self) -> bool {
+        self.image.len() > 64 * 1024 * 1024
+    }
+
+    /// 视口反算回原图网格。平移只换进出视口的块，避免把整张大图再复制一份给 egui 上传。
+    fn visible_tiles(&mut self, ctx: &egui::Context, name: &str, rect: Rect, clip: Rect, xf: Transform, nearest: bool) {
+        const STRIDE: u32 = 1536;
+        let area = rect.intersect(clip);
+        if !area.is_positive() {
+            self.tiles.clear();
+            return;
+        }
+        let (w, h) = self.image.dimensions();
+        let (u0, v0) = xf.unmap(rect, area.min);
+        let (u1, v1) = xf.unmap(rect, area.max);
+        let range = |a: f32, b: f32, side: u32| {
+            let first = (a.min(b) * side as f32).floor() as u32 / STRIDE * STRIDE;
+            let end = ((a.max(b) * side as f32).ceil() as u32).min(side);
+            first..end
+        };
+        let xs = range(u0, u1, w);
+        let ys = range(v0, v1, h);
+        self.tiles.retain(|t| self.nearest == nearest && xs.contains(&t.x0) && ys.contains(&t.y0));
+        self.nearest = nearest;
+        for y in ys.step_by(STRIDE as usize) {
+            for x in xs.clone().step_by(STRIDE as usize) {
+                if !self.tiles.iter().any(|t| t.x0 == x && t.y0 == y) {
+                    self.tiles.push(upload_tile(ctx, name, &self.image, [x, y], STRIDE, nearest));
+                }
+            }
+        }
     }
 }
 
@@ -254,14 +308,19 @@ pub fn upload(ctx: &egui::Context, name: &str, img: &RgbaImage, max_side: usize,
     let mut tiles = Vec::new();
     for y0 in (0..h).step_by(stride as usize) {
         for x0 in (0..w).step_by(stride as usize) {
-            let (x1, y1) = ((x0 + stride).min(w), (y0 + stride).min(h));
-            let (tx0, ty0) = (x0.saturating_sub(1), y0.saturating_sub(1));
-            let (tx1, ty1) = ((x1 + 1).min(w), (y1 + 1).min(h));
-            let tex = ctx.load_texture(format!("{name}#{x0},{y0}"), region(img, tx0, ty0, tx1 - tx0, ty1 - ty0), opts);
-            tiles.push(Tile { tex, x0, y0, x1, y1, pad_x: x0 - tx0, pad_y: y0 - ty0 });
+            tiles.push(upload_tile(ctx, name, img, [x0, y0], stride, nearest));
         }
     }
     tiles
+}
+
+fn upload_tile(ctx: &egui::Context, name: &str, img: &RgbaImage, [x0, y0]: [u32; 2], stride: u32, nearest: bool) -> Tile {
+    let (w, h) = img.dimensions();
+    let (x1, y1) = ((x0 + stride).min(w), (y0 + stride).min(h));
+    let (tx0, ty0) = (x0.saturating_sub(1), y0.saturating_sub(1));
+    let (tx1, ty1) = ((x1 + 1).min(w), (y1 + 1).min(h));
+    let tex = ctx.load_texture(format!("{name}#{x0},{y0}"), region(img, tx0, ty0, tx1 - tx0, ty1 - ty0), options(nearest));
+    Tile { tex, x0, y0, x1, y1, pad_x: x0 - tx0, pad_y: y0 - ty0 }
 }
 
 /// 高质量缩小到 w × h（与编辑时缩小显示用同一个算法，多线程）
@@ -368,5 +427,37 @@ impl AnimTexture {
 impl Default for AnimTexture {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_texture_tracks_visible_pixels_and_reuses_the_overlap() {
+        let ctx = egui::Context::default();
+        let mut level = Level { image: Arc::new(RgbaImage::new(6145, 3075)), tiles: Vec::new(), nearest: false };
+        assert!(level.tiled());
+        let rect = Rect::from_min_size(pos2(-300.0, -100.0), egui::vec2(6145.0, 3075.0));
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 750.0));
+        level.visible_tiles(&ctx, "test", rect, clip, Transform::default(), false);
+        assert_eq!(level.tiles.len(), 2);
+        let shared = level.tiles[1].tex.id();
+        let moved = rect.translate(egui::vec2(-1536.0, 0.0));
+        level.visible_tiles(&ctx, "test", moved, clip, Transform::default(), false);
+        assert_eq!(level.tiles.len(), 2);
+        assert_eq!(level.tiles[0].tex.id(), shared);
+        for rotation in 0..4 {
+            for flip_h in [false, true] {
+                let xf = Transform { rotation, flip_h, flip_v: true };
+                let edge = Rect::from_two_pos(xf.map(rect, 0.9999, 0.9999), xf.map(rect, 1.0, 1.0));
+                level.visible_tiles(&ctx, "test", rect, edge, xf, true);
+                assert_eq!(level.tiles.len(), 1);
+                let t = &level.tiles[0];
+                assert_eq!((t.x0, t.y0, t.x1, t.y1), (6144, 3072, 6145, 3075));
+                assert_eq!(t.tex.size(), [2, 4]);
+            }
+        }
     }
 }
