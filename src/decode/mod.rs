@@ -262,11 +262,16 @@ pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decode
 }
 
 pub fn decode_file(path: &Path, opts: &Options) -> Result<Decoded, Error> {
-    decode_file_while_active(path, opts, &AtomicBool::new(false), false).expect("always active")
+    decode_file_while_active(path, opts, &AtomicBool::new(false), false, None).expect("always active")
 }
 
 /// 读文件、像素解码、生成缩小层之间可以取消。取消的任务不作为文件错误缓存。
-pub(crate) fn decode_file_while_active(path: &Path, opts: &Options, cancelled: &AtomicBool, interrupt_jpeg: bool) -> Option<Result<Decoded, Error>> {
+pub(crate) fn decode_file_while_active(
+    path: &Path, opts: &Options, cancelled: &AtomicBool, interrupt_jpeg: bool, original_budget: Option<usize>,
+) -> Option<Result<Decoded, Error>> {
+    if original_budget == Some(0) {
+        return None;
+    }
     let read = || {
         let file = std::fs::File::open(path).map_err(io_error)?;
         let size = file.metadata().map_err(io_error)?.len();
@@ -278,6 +283,14 @@ pub(crate) fn decode_file_while_active(path: &Path, opts: &Options, cancelled: &
     };
     let active = || !cancelled.load(Ordering::Relaxed);
     if !active() {
+        return None;
+    }
+    // 仅按原始大小预读时需要留整张图。复用已读的 JPEG 文件头，不额外访问磁盘。
+    if let Some(room) = original_budget
+        && data.starts_with(&[0xff, 0xd8, 0xff])
+        && let Some((w, h)) = extra::jpeg_size(&data)
+        && still_bytes(w, h, opts.pyramid) > room as u64
+    {
         return None;
     }
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
@@ -328,18 +341,21 @@ fn decode_pixels(data: &[u8], ext: &str, opts: &Options, cancelled: Option<&Atom
     Ok(d)
 }
 
+fn still_bytes(mut w: u32, mut h: u32, pyramid: bool) -> u64 {
+    let mut bytes = u64::from(w) * u64::from(h) * 4;
+    while pyramid && w.max(h) > 512 {
+        (w, h) = (w.div_ceil(2), h.div_ceil(2));
+        bytes += u64::from(w) * u64::from(h) * 4;
+    }
+    bytes
+}
+
 fn finish(mut d: Decoded, opts: &Options) -> Result<Decoded, Error> {
     d.info.translucent = d.info.has_alpha && d.first_frame().is_some_and(has_translucent_pixels);
     if opts.pyramid
         && let Content::Still { image, levels } = &mut d.content
     {
-        let mut bytes = image.len() as u64;
-        let (mut w, mut h) = image.dimensions();
-        while w.max(h) > 512 {
-            (w, h) = (w.div_ceil(2), h.div_ceil(2));
-            bytes += u64::from(w) * u64::from(h) * 4;
-        }
-        if bytes > opts.max_alloc {
+        if still_bytes(image.width(), image.height(), true) > opts.max_alloc {
             return Err(Error::TooLarge { width: image.width(), height: image.height() });
         }
         *levels = raster::pyramid(image, d.info.translucent);

@@ -81,11 +81,13 @@ struct Job {
     /// Shrink 用的原图
     decoded: Option<Arc<Decoded>>,
     cancelled: AtomicBool,
+    /// 原始大小预读扣除当前图和优先级更高的邻图后，还可用的字节数。
+    original_budget: Option<usize>,
 }
 
 impl Job {
     fn new(path: PathBuf, kind: Kind, decoded: Option<Arc<Decoded>>) -> Self {
-        Self { path, kind, decoded, cancelled: AtomicBool::new(false) }
+        Self { path, kind, decoded, cancelled: AtomicBool::new(false), original_budget: None }
     }
 
     fn active(&self) -> bool {
@@ -153,7 +155,11 @@ type Output = (Option<Loaded>, Option<Target>, Option<Arc<Preview>>);
 fn work(job: &Job, target: Option<Target>, ctx: Option<&egui::Context>, opts: &Options) -> Output {
     let full = if job.decoded.is_none() && job.active() {
         // 首图与窗口初始化并行，窗口建立后才启用 JPEG 流内取消。
-        decode::decode_file_while_active(&job.path, opts, &job.cancelled, target.is_some()).map(|result| result.map(Arc::new))
+        let budget = job.original_budget.filter(|_| target.is_some_and(|t| t.fit == FitMode::Actual));
+        let Some(result) = decode::decode_file_while_active(&job.path, opts, &job.cancelled, target.is_some(), budget) else {
+            return (None, None, None);
+        };
+        Some(result.map(Arc::new))
     } else {
         None
     };
@@ -312,6 +318,13 @@ impl Loader {
                 continue;
             }
             let path = &d.job.path;
+            if d.job.kind == Kind::Preload && d.full.is_none() {
+                // 预算不足跳过后，可能恰好已切到这张图。前台请求不受预读限制。
+                if self.current.as_ref() == Some(path) {
+                    self.decode_now(path);
+                }
+                continue;
+            }
             let entry = match d.full {
                 Some(_) => self.cache.entry(path.clone()).or_default(),
                 // 缩小完成时图已经不要了
@@ -440,7 +453,24 @@ impl Loader {
                 q.jobs.push_back(Job::new(p.clone(), Kind::Preload, None));
             }
         }
+        self.update_preload_budget(&mut q);
         self.shared.cv.notify_all();
+    }
+
+    fn update_preload_budget(&self, q: &mut Queue) {
+        if !self.target.is_some_and(|t| t.fit == FitMode::Actual) {
+            return;
+        }
+        let current = self.current.as_ref().and_then(|p| self.cache.get(p));
+        let mut room = self.budget.saturating_sub(current.map_or(0, Entry::bytes));
+        for path in &self.neighbors {
+            if let Some(job) = q.jobs.iter_mut().find(|j| j.kind == Kind::Preload && &j.path == path) {
+                job.original_budget = Some(room);
+            }
+            if let Some(entry) = self.cache.get(path) {
+                room = room.saturating_sub(entry.bytes());
+            }
+        }
     }
 
     /// 只留当前图和前后几张；有了按当前窗口做的缩略图就放掉原图（当前图要原图时除外）；超出上限时先丢最远的
@@ -475,10 +505,11 @@ impl Loader {
                 evicted.push(p.clone());
             }
         }
-        if shrink.is_empty() && evicted.is_empty() {
+        if shrink.is_empty() && evicted.is_empty() && !self.target.is_some_and(|t| t.fit == FitMode::Actual) {
             return;
         }
         let mut q = self.shared.queue.lock().expect("lock");
+        self.update_preload_budget(&mut q);
         q.cancel(|j| j.kind != Kind::Current && evicted.contains(&j.path));
         for (path, d) in shrink {
             let queued = q.jobs.iter().any(|j| j.kind == Kind::Shrink && j.path == path) || q.busy.iter().any(|b| b.active() && b.kind == Kind::Shrink && b.path == path);
@@ -733,6 +764,35 @@ mod tests {
     }
 
     #[test]
+    fn skipped_preload_retries_as_current_even_if_navigation_raced_the_result() {
+        let (mut loader, tx) = manual();
+        let actual = Target { fit: FitMode::Actual, ..target() };
+        loader.set_target(actual);
+        let (a, b) = (PathBuf::from("a.jpg"), PathBuf::from("b.jpg"));
+        loader.set_budget(1024);
+        loader.request(&a);
+        loader.preload(std::slice::from_ref(&b));
+        let current = take(&loader).unwrap();
+        finish(&tx, &current, still(32, 32, 1), Some(actual));
+        loader.poll();
+        let job = take(&loader).unwrap();
+        assert_eq!(job.original_budget, Some(0));
+        let (full, evaluated, preview) = work(&job, Some(actual), None, &Options::default());
+        assert!(full.is_none());
+        loader.request(&b);
+        loader.preload(std::slice::from_ref(&a));
+        assert!(take(&loader).is_none());
+        tx.send(Done { job, full, evaluated, preview }).unwrap();
+        assert!(loader.poll().is_empty());
+        let retry = take(&loader).unwrap();
+        assert_eq!(retry.kind, Kind::Current);
+        assert_eq!(retry.original_budget, None);
+        finish(&tx, &retry, still(32, 32, 2), Some(actual));
+        loader.poll();
+        assert_eq!(red(&loader, &b), Some(2));
+    }
+
+    #[test]
     fn over_budget_drops_the_farthest_neighbor_first() {
         let (mut l, tx) = manual();
         // 「原始大小」：不做缩略图，邻居留原图
@@ -742,8 +802,9 @@ mod tests {
         let (cur, next, prev) = (PathBuf::from("b.png"), PathBuf::from("c.png"), PathBuf::from("a.png"));
         l.request(&cur);
         l.preload(&[next.clone(), prev.clone()]);
-        for _ in 0..3 {
+        for room in [None, Some(64 * 64 * 4), Some(0)] {
             let job = take(&l).unwrap();
+            assert_eq!(job.original_budget, room);
             finish(&tx, &job, still(64, 64, 0), Some(actual));
             l.poll();
         }

@@ -540,6 +540,9 @@ impl App {
                 self.folder.resort(order);
             }
         }
+        if s.preload != before.preload || s.cache_mb != before.cache_mb || (order != before.order() && !order.explorer) {
+            self.loader.preload(&self.folder.neighbors(s.preload as usize));
+        }
         if self.settings.thumbnail_strip != before.thumbnail_strip {
             self.set_thumbnail_strip(self.settings.thumbnail_strip);
         }
@@ -565,6 +568,21 @@ fn thumbnail_performance_hint(ui: &mut Ui, settings: &Settings) {
 mod tests {
     use super::*;
     use egui::{Event, Pos2, RawInput, Rect, accesskit::Role, pos2, vec2};
+
+    #[test]
+    fn changing_preload_updates_the_current_folder_immediately() {
+        let ctx = egui::Context::default();
+        let settings = Settings { preload: 0, ask_default_app: false, ..Default::default() };
+        let loader = crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20);
+        let mut app = App::new(settings, loader, Default::default(), &ctx);
+        app.folder.files = vec!["a.jpg".into(), "b.jpg".into()];
+        for preload in [1, 0] {
+            let before = app.settings.clone();
+            app.settings.preload = preload;
+            app.apply_settings(&ctx, &before);
+            assert_eq!(app.loader.background_idle(), preload == 0);
+        }
+    }
 
     #[test]
     fn thumbnail_performance_hint_tracks_both_options_on_both_settings_pages() {

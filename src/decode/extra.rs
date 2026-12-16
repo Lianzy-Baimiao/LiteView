@@ -198,7 +198,7 @@ pub fn raw_preview(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
 }
 
 /// 基线 / 渐进 JPEG 的尺寸（无损 JPEG 是 RAW 的传感器数据，不算预览）
-fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
+pub(super) fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
     let mut i = 2;
     while i + 9 < d.len() && d[i] == 0xFF {
         let m = d[i + 1];
