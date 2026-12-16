@@ -12,7 +12,7 @@ use image::RgbaImage;
 use super::{Drag, Editor, Tool};
 use crate::app::App;
 use crate::editor::IRect;
-use crate::editor::history::{Saved, read_tile, write_tile};
+use crate::editor::history::{Saved, read_tile, tile_matches, write_tile};
 
 /// 还没确认的文本框
 pub(crate) struct PendingText {
@@ -79,7 +79,7 @@ impl Editor {
         }
         let (w, h) = (self.doc.width(), self.doc.height());
         self.texts.iter().rposition(|t| {
-            t.hit.contains(x as u32, y as u32) && t.rect.x1 <= w && t.rect.y1 <= h && read_tile(&self.doc.image, t.rect) == t.over
+            t.hit.contains(x as u32, y as u32) && t.rect.x1 <= w && t.rect.y1 <= h && tile_matches(&self.doc.image, t.rect, &t.over)
         })
     }
 }

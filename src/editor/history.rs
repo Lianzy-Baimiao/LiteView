@@ -72,7 +72,7 @@ impl Saved {
     /// 存下来之后没有真的改动的块不留
     pub fn prune(&mut self, img: &RgbaImage) {
         let (w, h) = img.dimensions();
-        self.tiles.retain(|t, data| read_tile(img, tile_rect(t.0, t.1, w, h)) != *data);
+        self.tiles.retain(|t, data| !tile_matches(img, tile_rect(t.0, t.1, w, h), data));
     }
 
     /// 放弃改动：把存的块写回图上；返回涉及的范围
@@ -98,6 +98,16 @@ pub fn read_tile(img: &RgbaImage, r: IRect) -> Vec<u8> {
     out
 }
 
+/// 按行比较，避免在结束笔画和文字命中测试时为每块再分配一份像素。
+pub(crate) fn tile_matches(img: &RgbaImage, r: IRect, data: &[u8]) -> bool {
+    let w = img.width() as usize;
+    let n = r.width() as usize * 4;
+    data.len() == n * r.height() as usize && (r.y0..r.y1).enumerate().all(|(row, y)| {
+        let s = (y as usize * w + r.x0 as usize) * 4;
+        img.as_raw()[s..s + n] == data[row * n..row * n + n]
+    })
+}
+
 pub fn write_tile(img: &mut RgbaImage, r: IRect, data: &[u8]) {
     let w = img.width() as usize;
     let n = r.width() as usize * 4;
@@ -114,9 +124,12 @@ fn swap_tiles(img: &mut RgbaImage, tiles: &mut HashMap<(u32, u32), Vec<u8>>) -> 
     let mut dirty = IRect::EMPTY;
     for (t, data) in tiles.iter_mut() {
         let r = tile_rect(t.0, t.1, w, h);
-        let now = read_tile(img, r);
-        write_tile(img, r, data);
-        *data = now;
+        let n = r.width() as usize * 4;
+        let raw: &mut [u8] = img;
+        for (row, y) in (r.y0..r.y1).enumerate() {
+            let s = (y as usize * w as usize + r.x0 as usize) * 4;
+            raw[s..s + n].swap_with_slice(&mut data[row * n..row * n + n]);
+        }
         dirty = dirty.union(&r);
     }
     dirty
@@ -149,7 +162,7 @@ impl Step {
 pub struct Doc {
     pub image: Arc<RgbaImage>,
     undo: VecDeque<Step>,
-    redo: Vec<Step>,
+    redo: VecDeque<Step>,
     bytes: usize,
     max_steps: usize,
     max_bytes: usize,
@@ -171,7 +184,7 @@ impl Doc {
         Self {
             image: image.into(),
             undo: VecDeque::new(),
-            redo: Vec::new(),
+            redo: VecDeque::new(),
             bytes: 0,
             max_steps: max_steps.max(1),
             max_bytes,
@@ -204,7 +217,7 @@ impl Doc {
     pub fn set_limits(&mut self, max_steps: usize, max_bytes: usize) {
         self.max_steps = max_steps.max(1);
         self.max_bytes = max_bytes;
-        self.prune();
+        self.prune(true);
     }
 
     pub fn mark(&mut self, r: IRect) {
@@ -244,15 +257,20 @@ impl Doc {
         for s in self.redo.drain(..) {
             self.bytes -= s.bytes();
         }
-        self.prune();
+        self.prune(true);
     }
 
-    /// 超出步数或内存上限：丢弃最早的步骤（至少留一步）
-    fn prune(&mut self) {
-        while self.undo.len() > 1 && (self.undo.len() > self.max_steps || self.bytes > self.max_bytes) {
-            let s = self.undo.pop_front().expect("non-empty");
-            self.bytes -= s.bytes();
-            self.redact_base |= s.redact;
+    /// 优先保留离当前版本近的步骤。至少保留刚做的一步，单步可以超过内存上限。
+    fn prune(&mut self, prefer_undo: bool) {
+        while self.undo.len() + self.redo.len() > 1 && (self.undo.len() + self.redo.len() > self.max_steps || self.bytes > self.max_bytes) {
+            let step = if self.undo.len() > self.redo.len() || (self.undo.len() == self.redo.len() && !prefer_undo) {
+                let step = self.undo.pop_front().expect("undo step");
+                self.redact_base |= step.redact;
+                step
+            } else {
+                self.redo.pop_front().expect("redo step")
+            };
+            self.bytes -= step.bytes();
         }
     }
 
@@ -268,15 +286,17 @@ impl Doc {
         let Some(mut s) = self.undo.pop_back() else { return false };
         self.apply(&mut s.change);
         self.rev = s.before;
-        self.redo.push(s);
+        self.redo.push_back(s);
+        self.prune(false);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(mut s) = self.redo.pop() else { return false };
+        let Some(mut s) = self.redo.pop_back() else { return false };
         self.apply(&mut s.change);
         self.rev = s.after;
         self.undo.push_back(s);
+        self.prune(true);
         true
     }
 
@@ -288,6 +308,8 @@ impl Doc {
             }
             Change::Whole(img) => {
                 let resized = img.dimensions() != self.image.dimensions();
+                // 裁剪、调整大小等步骤交换后，历史持有的是另一张不同大小的图。
+                self.bytes = self.bytes - img.len() + self.image.len();
                 std::mem::swap(&mut self.image, img);
                 self.resized |= resized;
                 self.dirty = self.full();
@@ -369,6 +391,39 @@ mod tests {
         let mut saved = Saved::default();
         saved.touch(&doc.image, IRect::new(0, 0, 4, 4));
         assert!(!doc.commit(saved, false));
+    }
+
+    #[test]
+    fn resized_history_tracks_the_image_held_after_undo_and_redo() {
+        let mut doc = Doc::new(noise(5, 4), 100, 1000);
+        doc.replace(noise(15, 10));
+        assert_eq!(doc.history_bytes(), 80);
+        assert!(doc.undo());
+        assert_eq!(doc.history_bytes(), 600);
+        assert!(doc.redo());
+        assert_eq!(doc.history_bytes(), 80);
+        doc.replace(noise(2, 2));
+        assert_eq!(doc.history_bytes(), 680);
+        assert!(doc.undo());
+        assert_eq!(doc.history_bytes(), 96);
+        assert!(doc.undo());
+        assert_eq!(doc.history_bytes(), 616);
+        doc.replace(noise(3, 3));
+        assert_eq!(doc.history_bytes(), 80);
+        assert!(!doc.can_redo());
+    }
+
+    #[test]
+    fn undoing_an_enlargement_keeps_the_redo_even_if_it_exceeds_the_budget() {
+        let mut doc = Doc::new(noise(5, 4), 100, 200);
+        paint(&mut doc, IRect::new(0, 0, 2, 2), 0);
+        doc.replace(noise(15, 10));
+        assert!(doc.undo());
+        assert_eq!(doc.history_bytes(), 600);
+        assert!(!doc.can_undo() && doc.redacted());
+        assert!(doc.redo());
+        assert_eq!(doc.history_bytes(), 80);
+        assert!(doc.can_undo() && doc.redacted());
     }
 
     #[test]
