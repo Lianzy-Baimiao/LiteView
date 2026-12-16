@@ -2,6 +2,13 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.17.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.17.0)（2026-12-16）
+
+作者：lianzy
+
+- 打码新增「纯色」。按 M 后选择「纯色」，用框选或画笔遮住图片中的文字和细节。首次使用为黑色，点击「覆盖颜色」可以换色。
+- 可选预设色、最近使用的颜色或输入 HEX 色值。覆盖颜色独立于绘图主色和辅色，下次打开时会记住选择。小窗口中可滚动调色板。
+
 ## [v1.16.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.16.0)（2026-12-07）
 
 作者：lianzy

@@ -1,4 +1,4 @@
-//! 实时预览的一笔（画笔方式）或一个框（框选方式）：马赛克、模糊、涂抹、刷子、铅笔、橡皮擦。
+//! 实时预览的一笔（画笔方式）或一个框（框选方式）：马赛克、模糊、涂抹、纯色打码、刷子、铅笔、橡皮擦。
 //!
 //! 都以落笔前的图为准计算：同一笔反复涂同一处结果不变（覆盖程度取最大值，不累加）；新的一笔可以
 //! 叠在旧的效果上。每帧只重算这一帧涂到的范围；马赛克 / 模糊 / 涂抹的结果按 256×256 分块缓存。
@@ -20,6 +20,8 @@ pub enum Effect {
     Blur(u32),
     /// 涂抹的笔触宽度（像素）
     Smear(u32),
+    /// 纯色打码（RGB），覆盖像素直接替换为不透明色
+    Solid([u8; 3]),
     /// 颜色（RGBA，A = 不透明度）
     Paint([u8; 4]),
     /// 擦成透明
@@ -28,6 +30,10 @@ pub enum Effect {
 
 impl Effect {
     pub fn is_redact(&self) -> bool {
+        matches!(self, Effect::Solid(_)) || self.needs_tiles()
+    }
+
+    fn needs_tiles(&self) -> bool {
         matches!(self, Effect::Mosaic(_) | Effect::Blur(_) | Effect::Smear(_))
     }
 }
@@ -168,7 +174,7 @@ impl Stroke {
     fn compose(&mut self, img: &mut RgbaImage, rect: IRect) {
         let (w, h) = img.dimensions();
         self.saved.touch(img, rect);
-        if self.effect.is_redact() {
+        if self.effect.needs_tiles() {
             // 这里用到的块都已存下，没存的块就是落笔前的样子，可以直接读
             let missing: Vec<(u32, u32)> = rect.tiles().filter(|t| !self.cache.contains_key(t)).collect();
             let (saved, effect, angle) = (&self.saved, self.effect, self.angle);
@@ -222,6 +228,7 @@ impl Stroke {
                                 let f = fx.expect("effect tile");
                                 blend(o, [f[li * 4], f[li * 4 + 1], f[li * 4 + 2], f[li * 4 + 3]], cov)
                             }
+                            Effect::Solid([r, g, b]) => [r, g, b, 255],
                             Effect::Paint(c) => blend(o, [c[0], c[1], c[2], 255], mul(cov, c[3])),
                             Effect::Erase => blend(o, [0, 0, 0, 0], cov),
                         }

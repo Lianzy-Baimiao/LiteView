@@ -8,6 +8,7 @@ use image::RgbaImage;
 use super::{Drag, Editor, Floating, Tool};
 use crate::app::{App, Dialog};
 use crate::editor::history::Saved;
+use crate::editor::stroke::Effect;
 use crate::editor::{IRect, ops};
 use crate::i18n::tr;
 
@@ -48,8 +49,10 @@ impl App {
     pub(crate) fn commit_stroke(&mut self, ed: &mut Editor) {
         match ed.drag.take() {
             Some(Drag::Stroke(s) | Drag::RedactRect(_, s)) => {
-                let redact = s.effect.is_redact();
-                ed.doc.commit(s.finish(), redact);
+                let effect = s.effect;
+                if ed.doc.commit(s.finish(), effect.is_redact()) && let Effect::Solid([r, g, b]) = effect {
+                    self.remember_color([r, g, b, 255]);
+                }
             }
             other => ed.drag = other,
         }

@@ -309,6 +309,8 @@ strings! {
     p_mosaic: "马赛克", "Mosaic";
     p_blur: "模糊", "Blur";
     p_smear: "涂抹", "Smudge";
+    p_solid: "纯色", "Solid";
+    p_redact_color: "覆盖颜色", "Cover color";
     p_size: "大小", "Size";
     p_level: "强度", "Strength";
     p_width: "粗细", "Width";
@@ -364,7 +366,8 @@ strings! {
     s_keep_meta: "保存时保留 EXIF（打过码的图不保留）", "Keep EXIF when saving (never for redacted images)";
     s_undo_steps: "撤销步数", "Undo steps";
     s_undo_mb: "撤销内存上限（MB）", "Undo memory limit (MB)";
-    s_redact_default: "打码默认", "Redaction default";
+    s_redact_default: "打码方式", "Redaction mode";
+    s_redact_effect: "打码效果", "Redaction effect";
     // 文件关联
     assoc_desc: "轻量看图：看图、编辑、打码", "Lightweight image viewer with editing and redaction";
     ctx_edit_with: "用 LiteView 编辑", "Edit with LiteView";

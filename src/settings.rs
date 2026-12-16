@@ -95,6 +95,7 @@ pub enum RedactEffect {
     Blur,
     /// 油画笔涂抹
     Smear,
+    Solid,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -236,6 +237,8 @@ pub struct Settings {
     pub keep_metadata: bool,
     pub redact_mode: RedactMode,
     pub redact_effect: RedactEffect,
+    /// 纯色打码独立于绘图主色，始终不透明
+    pub redact_rgb: [u8; 3],
     /// 用户改过的打码参数（None = 按图片大小自动算）
     pub mosaic_block: Option<u32>,
     pub blur_radius: Option<u32>,
@@ -314,6 +317,7 @@ impl Default for Settings {
             keep_metadata: true,
             redact_mode: RedactMode::Brush,
             redact_effect: RedactEffect::Mosaic,
+            redact_rgb: [0, 0, 0],
             mosaic_block: None,
             blur_radius: None,
             smear_width: None,

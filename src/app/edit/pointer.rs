@@ -134,6 +134,7 @@ impl App {
                     RedactEffect::Mosaic => Effect::Mosaic(block),
                     RedactEffect::Blur => Effect::Blur(blur),
                     RedactEffect::Smear => Effect::Smear(smear),
+                    RedactEffect::Solid => Effect::Solid(self.settings.redact_rgb),
                 };
                 match self.settings.redact_mode {
                     RedactMode::Brush => {
@@ -267,5 +268,53 @@ impl App {
         }
         let back = if ed.prev_tool == Tool::Picker { Tool::Pencil } else { ed.prev_tool };
         self.switch_tool(ed, back);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::edit::Source;
+    use crate::editor::history::Doc;
+    use crate::settings::Settings;
+    use crate::viewer::loader::Loader;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn solid_redaction_replaces_pixels_and_tracks_history_in_both_modes() {
+        let (mut settings, _) = Settings::parse(r#"{"redact_mode":"Rect","color1":[230,50,50,255]}"#).unwrap();
+        settings.redact_effect = RedactEffect::Solid;
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &egui::Context::default());
+        let src = Source { path: "a.png".into(), clipboard: false, format: "PNG", file_size: 0, jpeg_quality: None, exif: None, canvas_icc: None, canvas_alpha: true };
+        let original = Rgba([43, 68, 99, 75]);
+        let doc = Doc::new(RgbaImage::from_pixel(300, 80, original), 10, 1 << 20);
+        let mut ed = Editor::new(doc, src, Tool::Redact, Default::default());
+
+        app.press(&mut ed, pos2(280.0, 40.0), Pos2::ZERO, false);
+        app.drag_to(&mut ed, pos2(0.0, 0.0), false);
+        app.drag_to(&mut ed, pos2(240.0, 20.0), false);
+        app.release(&mut ed);
+        assert!(ed.doc.redacted());
+        for (x, y, pixel) in ed.doc.image.enumerate_pixels() {
+            let inside = (240..280).contains(&x) && (20..40).contains(&y);
+            assert_eq!(*pixel, if inside { Rgba([0, 0, 0, 255]) } else { original });
+        }
+        app.edit_undo(&mut ed);
+        assert!(!ed.doc.redacted());
+        assert!(ed.doc.image.pixels().all(|&p| p == original));
+        app.edit_redo(&mut ed);
+        assert!(ed.doc.redacted());
+
+        app.settings.redact_mode = RedactMode::Brush;
+        app.settings.redact_rgb = [24, 96, 145];
+        app.press(&mut ed, pos2(20.0, 20.0), Pos2::ZERO, false);
+        app.drag_to(&mut ed, pos2(80.0, 20.0), false);
+        app.release(&mut ed);
+        let cover = Rgba([24, 96, 145, 255]);
+        assert_eq!(*ed.doc.image.get_pixel(50, 20), cover);
+        assert!(ed.doc.image.rows().take(40).all(|row| row.take(120).all(|&p| p == original || p == cover)));
+        assert_eq!(ed.doc.image.get_pixel(256, 20).0, [0, 0, 0, 255]);
+        assert_eq!(app.settings.color1, [230, 50, 50, 255]);
+        assert_eq!(app.settings.recent_colors, [cover.0]);
     }
 }

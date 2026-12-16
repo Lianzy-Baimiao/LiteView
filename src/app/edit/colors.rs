@@ -1,4 +1,4 @@
-//! 主色 / 辅色（PRD 6.7.4）：两个色块，点击弹出调色板（20 个预设色 + 最近用过的 10 个 + 自定义）；X 交换。
+//! 主色 / 辅色和纯色打码共用调色板（20 个预设色 + 最近用过的 10 个 + 自定义）；X 交换主色和辅色。
 
 use egui::{Color32, CornerRadius, Popup, PopupCloseBehavior, Sense, Stroke, Vec2, vec2};
 
@@ -45,18 +45,45 @@ impl App {
         for primary in [true, false] {
             let color = if primary { self.settings.color1 } else { self.settings.color2 };
             let r = swatch(ui, color, 24.0, false).on_hover_text(if primary { t.color1 } else { t.color2 });
-            Popup::menu(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.palette_ui(ui, primary));
+            if let Some(c) = self.palette_popup(&r, color) {
+                if primary {
+                    self.settings.color1 = c;
+                } else {
+                    self.settings.color2 = c;
+                }
+            }
         }
         if widgets::icon_button(ui, Icon::Swap, t.swap_colors, "X", true).clicked() {
             std::mem::swap(&mut self.settings.color1, &mut self.settings.color2);
         }
     }
 
+    pub(super) fn redact_color(&mut self, ui: &mut egui::Ui) {
+        let label = tr().p_redact_color;
+        ui.label(egui::RichText::new(label).color(theme::palette(ui.ctx()).text_weak));
+        let [r, g, b] = self.settings.redact_rgb;
+        let swatch = crate::app::settings_ui::color_swatch(ui, [r, g, b], label);
+        if let Some([r, g, b, _]) = self.palette_popup(&swatch, [r, g, b, 255]) {
+            self.settings.redact_rgb = [r, g, b];
+        }
+    }
+
+    fn palette_popup(&self, button: &egui::Response, cur: [u8; 4]) -> Option<[u8; 4]> {
+        let popup = Popup::menu(button).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        let response = popup.show(|ui| {
+            // 小窗口也能滚到调色板底部的色相条和 HEX 输入框。
+            ui.set_width(196.0);
+            let height = (ui.ctx().content_rect().height() - 24.0).max(80.0);
+            ui.set_max_height(height);
+            egui::ScrollArea::vertical().show(ui, |ui| self.palette_ui(ui, cur)).inner
+        })?;
+        response.inner
+    }
+
     /// 调色板：点预设色、最近用过的、或自定义（色相 / 饱和度 / 亮度、HEX）
-    fn palette_ui(&mut self, ui: &mut egui::Ui, primary: bool) {
+    fn palette_ui(&self, ui: &mut egui::Ui, cur: [u8; 4]) -> Option<[u8; 4]> {
         let t = tr();
         let p = theme::palette(ui.ctx());
-        let cur = if primary { self.settings.color1 } else { self.settings.color2 };
         let mut pick = None;
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for row in PALETTE.chunks(5) {
@@ -73,7 +100,7 @@ impl App {
             ui.label(egui::RichText::new(t.recent).size(12.0).color(p.text_weak));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(5.0 * 32.0);
-                for c in self.settings.recent_colors.clone() {
+                for &c in &self.settings.recent_colors {
                     if swatch(ui, c, 26.0, c == cur).clicked() {
                         pick = Some(c);
                     }
@@ -87,7 +114,7 @@ impl App {
             let [r, g, b, _] = c.to_srgba_unmultiplied();
             pick = Some([r, g, b, 255]);
         }
-        let id = egui::Id::new(("hex", primary));
+        let id = ui.id().with("hex");
         let mut hex = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| format!("#{:02X}{:02X}{:02X}", cur[0], cur[1], cur[2]));
         let r = ui.add(egui::TextEdit::singleline(&mut hex).desired_width(90.0).font(egui::TextStyle::Monospace));
         if r.changed() {
@@ -99,13 +126,7 @@ impl App {
         if !r.has_focus() && !r.changed() {
             ui.data_mut(|d| d.remove::<String>(id));
         }
-        if let Some(c) = pick {
-            if primary {
-                self.settings.color1 = c;
-            } else {
-                self.settings.color2 = c;
-            }
-        }
+        pick
     }
 
     /// 真正画下去的自定义颜色记进「最近使用」（预设色不记；拖动取色时不会记一串）

@@ -23,6 +23,7 @@ pub(crate) enum Page {
 pub(super) enum ColorTarget {
     Background,
     Accent,
+    Redact,
 }
 
 /// 一行：左边说明，右边控件
@@ -87,7 +88,17 @@ fn number(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<f32>) {
     ui.label(RichText::new(value.to_string()).size(13.0));
 }
 
-fn color_swatch(ui: &mut Ui, rgb: [u8; 3], label: &str) -> egui::Response {
+pub(super) fn choose_redact_effect(ui: &mut Ui, effect: &mut RedactEffect) {
+    let t = tr();
+    choose(ui, effect, &[
+        (RedactEffect::Mosaic, t.p_mosaic),
+        (RedactEffect::Blur, t.p_blur),
+        (RedactEffect::Smear, t.p_smear),
+        (RedactEffect::Solid, t.p_solid),
+    ]);
+}
+
+pub(super) fn color_swatch(ui: &mut Ui, rgb: [u8; 3], label: &str) -> egui::Response {
     let [red, green, blue] = rgb;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(40.0, 26.0), egui::Sense::click());
     let palette = theme::palette(ui.ctx());
@@ -261,6 +272,7 @@ impl App {
         let text = tr();
         let (title, rgb) = match target {
             ColorTarget::Background => (text.custom_color, &mut self.settings.background_rgb),
+            ColorTarget::Redact => (text.p_redact_color, &mut self.settings.redact_rgb),
             ColorTarget::Accent => {
                 let Some(accent) = self.settings.accent.as_mut() else { self.settings_color = None; return };
                 (text.s_accent, accent)
@@ -420,8 +432,15 @@ impl App {
                 row(ui, t.s_undo_mb, |ui| number(ui, &mut s.undo_mb, 128.0..=4096.0));
                 row(ui, t.s_redact_default, |ui| {
                     choose(ui, &mut s.redact_mode, &[(RedactMode::Brush, t.p_brush), (RedactMode::Rect, t.p_rect)]);
-                    choose(ui, &mut s.redact_effect, &[(RedactEffect::Mosaic, t.p_mosaic), (RedactEffect::Blur, t.p_blur), (RedactEffect::Smear, t.p_smear)]);
                 });
+                row(ui, t.s_redact_effect, |ui| choose_redact_effect(ui, &mut s.redact_effect));
+                if s.redact_effect == RedactEffect::Solid {
+                    row(ui, t.p_redact_color, |ui| {
+                        if color_swatch(ui, s.redact_rgb, t.p_redact_color).clicked() {
+                            self.settings_color = Some(ColorTarget::Redact);
+                        }
+                    });
+                }
             }
             Page::Assoc => {
                 if let Some(m) = assoc_page(ui, s) {

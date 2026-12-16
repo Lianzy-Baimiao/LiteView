@@ -3,7 +3,7 @@
 use egui::{Align, Layout, RichText, Ui};
 
 use super::{Editor, Tool};
-use crate::app::App;
+use crate::app::{App, settings_ui};
 use crate::i18n::{fill, tr};
 use crate::settings::{RedactEffect, RedactMode};
 use crate::ui::{theme, widgets};
@@ -24,11 +24,7 @@ pub(crate) fn slider_row(ui: &mut Ui, label: &str, value: &mut u32, lo: u32, hi:
 }
 
 fn seg<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, items: &[(T, &str)]) {
-    let names: Vec<&str> = items.iter().map(|(_, n)| *n).collect();
-    let cur = items.iter().position(|(v, _)| v == value).unwrap_or(0);
-    if let Some(i) = widgets::segmented(ui, &names, cur) {
-        *value = items[i].0;
-    }
+    settings_ui::choose(ui, value, items);
     ui.add_space(10.0);
 }
 
@@ -40,9 +36,14 @@ impl App {
             Tool::Crop | Tool::Select => self.crop_props(ui, ed),
             Tool::Redact => {
                 let (block, blur, smear, size) = ed.redact_params(&self.settings);
+                seg(ui, &mut self.settings.redact_mode, &[(RedactMode::Brush, t.p_brush), (RedactMode::Rect, t.p_rect)]);
+                settings_ui::choose_redact_effect(ui, &mut self.settings.redact_effect);
+                ui.add_space(10.0);
+                if self.settings.redact_effect == RedactEffect::Solid {
+                    self.redact_color(ui);
+                    ui.add_space(10.0);
+                }
                 let s = &mut self.settings;
-                seg(ui, &mut s.redact_mode, &[(RedactMode::Brush, t.p_brush), (RedactMode::Rect, t.p_rect)]);
-                seg(ui, &mut s.redact_effect, &[(RedactEffect::Mosaic, t.p_mosaic), (RedactEffect::Blur, t.p_blur), (RedactEffect::Smear, t.p_smear)]);
                 if s.redact_mode == RedactMode::Brush {
                     let mut v = size;
                     if slider_row(ui, t.p_size, &mut v, 4, 1000, true, " px") {
@@ -53,6 +54,7 @@ impl App {
                     RedactEffect::Mosaic => (block, &mut s.mosaic_block),
                     RedactEffect::Blur => (blur, &mut s.blur_radius),
                     RedactEffect::Smear => (smear, &mut s.smear_width),
+                    RedactEffect::Solid => return,
                 };
                 if slider_row(ui, t.p_level, &mut v, 8, 128, false, "") {
                     *slot = Some(v);
