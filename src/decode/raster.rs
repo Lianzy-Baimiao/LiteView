@@ -147,6 +147,18 @@ fn layout(c: image::ColorType) -> Option<Layout> {
     matches!(c, L8 | La8 | Rgb8 | Rgba8 | L16 | La16 | Rgb16 | Rgba16).then(|| Layout { bpp: usize::from(c.bytes_per_pixel()), wide, channels: usize::from(c.channel_count()) })
 }
 
+/// JPEG XL 的交错样本沿用静态图转换。额外通道按原有显示规则只取前四个。
+pub(super) fn from_interleaved(mut buf: Vec<u8>, w: u32, h: u32, channels: usize) -> RgbaImage {
+    if channels > 4 {
+        convert_batches(&mut buf, w as usize * h as usize, channels, |p| [p[0], p[1], p[2], p[3]]);
+        buf.truncate(w as usize * h as usize * 4);
+        buf.shrink_to_fit();
+        return RgbaImage::from_raw(w, h, buf).expect("buffer size");
+    }
+    let layout = Layout { bpp: channels, wide: false, channels };
+    to_rgba(buf, w, h, layout, Orientation::NoTransforms)
+}
+
 /// buf 开头是解码器给的 w × h 像素（layout），转成 8 位 RGBA 并按 EXIF 方向转正，都在这一个缓冲区里
 fn to_rgba(mut buf: Vec<u8>, w: u32, h: u32, layout: Layout, o: Orientation) -> RgbaImage {
     let n = w as usize * h as usize;

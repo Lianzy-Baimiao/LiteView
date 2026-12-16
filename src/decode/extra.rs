@@ -12,7 +12,7 @@ fn info(format: &'static str, w: u32, h: u32, has_alpha: bool) -> Info {
 }
 
 fn still(format: &'static str, img: RgbaImage) -> Decoded {
-    let has_alpha = img.pixels().any(|p| p.0[3] != 255);
+    let has_alpha = super::has_translucent_pixels(&img);
     Decoded { info: info(format, img.width(), img.height(), has_alpha), content: Content::Still { image: Arc::new(img), levels: Vec::new() } }
 }
 
@@ -77,12 +77,8 @@ pub fn svg(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
     opts.check_working(w, h, 16)?;
     let mut pix = resvg::tiny_skia::Pixmap::new(w, h).ok_or(Error::TooLarge { width: w, height: h })?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pix.as_mut());
-    let mut out = vec![0u8; (w * h * 4) as usize];
-    for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(pix.pixels()) {
-        let c = p.demultiply();
-        o.copy_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
-    }
-    let mut d = still("SVG", RgbaImage::from_raw(w, h, out).expect("size"));
+    let image = RgbaImage::from_raw(w, h, pix.take_demultiplied()).expect("size");
+    let mut d = still("SVG", image);
     d.info.has_alpha = true;
     Ok(d)
 }
@@ -111,15 +107,12 @@ fn jxl_frame(img: &jxl_oxide::JxlImage, index: usize, opts: &Options) -> Result<
     let mut stream = render.stream();
     let (w, h, ch) = (stream.width(), stream.height(), stream.channels() as usize);
     opts.check_working(w, h, ch as u64 + 4)?;
-    let mut buf = vec![0u8; w as usize * h as usize * ch];
-    stream.write_to_buffer(&mut buf);
-    let rgba: Vec<u8> = match ch {
-        1 => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        2 => buf.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
-        3 => buf.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        _ => buf.chunks_exact(ch).flat_map(|p| [p[0], p[1], p[2], p[3]]).collect(),
-    };
-    RgbaImage::from_raw(w, h, rgba).ok_or_else(|| Error::Corrupt("invalid JPEG XL frame size".into()))
+    let n = w as usize * h as usize;
+    let mut buf = vec![0u8; n * ch.max(4)];
+    if ch == 0 || stream.write_to_buffer(&mut buf[..n * ch]) != n * ch {
+        return Err(Error::Corrupt("invalid JPEG XL frame size".into()));
+    }
+    Ok(super::raster::from_interleaved(buf, w, h, ch))
 }
 
 pub(super) fn jxl_each_frame(data: &[u8], opts: &Options, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Result<(), Error> {
@@ -156,7 +149,7 @@ pub fn jxl(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
         frames.push(Frame { image, delay });
     }
     let first = frames.first().ok_or(Error::Corrupt("no frames".into()))?.image.clone();
-    let has_alpha = first.pixels().any(|p| p.0[3] != 255);
+    let has_alpha = super::has_translucent_pixels(&first);
     let mut info = info("JPEG XL", first.width(), first.height(), has_alpha);
     info.bits = img.image_header().metadata.bit_depth.bits_per_sample() as u16;
     let content = if delays.len() == 1 {
@@ -261,35 +254,54 @@ pub fn psd(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
     let comp = be16(o)?;
     o += 2;
     let (w, h) = (w as usize, h as usize);
-    let mut planes = vec![vec![0u8; w * h]; channels];
-    match comp {
+    let gray = mode == 1;
+    // 合并图只显示灰度或 RGB 及紧随其后的透明通道。其它通道也要验证长度和行数据。
+    let visible = if gray { 2 } else { 4 };
+    let out = match comp {
         0 => {
-            for (c, plane) in planes.iter_mut().enumerate() {
-                let start = o + c * w * h;
-                plane.copy_from_slice(data.get(start..start + w * h).ok_or_else(bad)?);
+            let planes = data.get(o..o + channels * w * h).ok_or_else(bad)?;
+            let mut out = vec![255u8; w * h * 4];
+            for (c, plane) in planes.chunks_exact(w * h).take(visible).enumerate() {
+                write_psd_channel(&mut out, plane, gray, c);
             }
+            out
         }
         1 => {
-            let counts: Vec<usize> = (0..channels * h).map(|r| be16(o + r * 2).map(usize::from)).collect::<Result<_, _>>()?;
-            let mut src = o + channels * h * 2;
-            for (r, &n) in counts.iter().enumerate() {
-                let row = data.get(src..src + n).ok_or_else(bad)?;
-                let dst = &mut planes[r / h][(r % h) * w..(r % h + 1) * w];
-                packbits(row, dst)?;
-                src += n;
+            // PackBits 逐行解压，表和压缩数据借用源文件，临时缓冲只留一行。
+            let table_end = o + channels * h * 2;
+            let counts = data.get(o..table_end).ok_or_else(bad)?;
+            let mut src = table_end;
+            let mut row = vec![0u8; w];
+            let mut out = vec![255u8; w * h * 4];
+            for (r, &count) in counts.as_chunks::<2>().0.iter().enumerate() {
+                let end = src + usize::from(u16::from_be_bytes(count));
+                packbits(data.get(src..end).ok_or_else(bad)?, &mut row)?;
+                src = end;
+                let c = r / h;
+                if c < visible {
+                    let start = (r % h) * w * 4;
+                    write_psd_channel(&mut out[start..start + w * 4], &row, gray, c);
+                }
             }
+            out
         }
         _ => return Err(Error::Unsupported),
-    }
-    let gray = mode == 1;
-    let has_alpha = channels > if gray { 1 } else { 3 };
-    let mut out = vec![255u8; w * h * 4];
-    for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let ch = |c: usize| planes.get(c).map_or(0, |p| p[i]);
-        let (r, g, b) = if gray { (ch(0), ch(0), ch(0)) } else { (ch(0), ch(1), ch(2)) };
-        px.copy_from_slice(&[r, g, b, if has_alpha { ch(if gray { 1 } else { 3 }) } else { 255 }]);
-    }
+    };
     Ok(still("PSD", RgbaImage::from_raw(w as u32, h as u32, out).expect("size")))
+}
+
+fn write_psd_channel(out: &mut [u8], samples: &[u8], gray: bool, channel: usize) {
+    let pixels = out.as_chunks_mut::<4>().0.iter_mut().zip(samples);
+    if gray && channel == 0 {
+        for (p, &g) in pixels {
+            p[..3].fill(g);
+        }
+    } else {
+        let index = if gray { 3 } else { channel };
+        for (p, &v) in pixels {
+            p[index] = v;
+        }
+    }
 }
 
 fn packbits(src: &[u8], dst: &mut [u8]) -> Result<(), Error> {
@@ -384,6 +396,44 @@ mod tests {
         psd_data.extend_from_slice(&[10, 20, 30, 40, 50, 60]);
         let d = psd(&psd_data, &Options::default()).unwrap();
         assert_eq!(d.first_image().get_pixel(1, 0).0, [20, 40, 60, 255]);
+    }
+
+    #[test]
+    fn psd_channels_match_for_raw_and_packbits_including_extra_planes() {
+        for (mode, channels) in [(1u16, 1u16), (1, 2), (1, 4), (3, 3), (3, 4), (3, 8)] {
+            for compression in [0u16, 1] {
+                let mut data = b"8BPS\0\x01\0\0\0\0\0\0".to_vec();
+                data.extend_from_slice(&channels.to_be_bytes());
+                data.extend_from_slice(b"\0\0\0\x02\0\0\0\x03\0\x08");
+                data.extend_from_slice(&mode.to_be_bytes());
+                data.extend_from_slice(&[0; 12]);
+                data.extend_from_slice(&compression.to_be_bytes());
+                if compression == 1 {
+                    for _ in 0..channels * 2 {
+                        data.extend_from_slice(&4u16.to_be_bytes());
+                    }
+                }
+                for row in 0..channels as u8 * 2 {
+                    if compression == 1 {
+                        data.push(2);
+                    }
+                    data.extend_from_slice(&[row * 3, row * 3 + 1, row * 3 + 2]);
+                }
+                let d = psd(&data, &Options::default()).unwrap();
+                for (i, pixel) in d.first_image().pixels().enumerate() {
+                    let v = i as u8;
+                    let expected = match (mode, channels) {
+                        (1, 1) => [v, v, v, 255],
+                        (1, _) => [v, v, v, v + 6],
+                        (3, 3) => [v, v + 6, v + 12, 255],
+                        _ => [v, v + 6, v + 12, v + 18],
+                    };
+                    assert_eq!(pixel.0, expected);
+                }
+                data.pop();
+                assert!(psd(&data, &Options::default()).is_err());
+            }
+        }
     }
 
     #[test]
