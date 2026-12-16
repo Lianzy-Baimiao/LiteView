@@ -18,6 +18,7 @@ mod pacing;
 #[cfg(windows)]
 mod print_ui;
 mod settings_ui;
+mod shortcut_ui;
 mod state;
 mod thumbnails;
 
@@ -209,6 +210,7 @@ pub struct App {
     /// 设置窗口开着时是哪一页
     pub(crate) settings_page: Option<settings_ui::Page>,
     settings_color: Option<settings_ui::ColorTarget>,
+    shortcut_ui: shortcut_ui::ShortcutUi,
     pub(crate) info_open: bool,
     pub(crate) info: Option<info::InfoCache>,
     pub(crate) show_gps: bool,
@@ -531,6 +533,7 @@ impl App {
             flip: Default::default(),
             settings_page: None,
             settings_color: None,
+            shortcut_ui: Default::default(),
             info_open: false,
             info: None,
             show_gps: false,

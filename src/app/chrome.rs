@@ -1,5 +1,6 @@
 //! 浮动工具栏（鼠标移到窗口底部时淡入，移开后淡出）、动图播放条、左右切换按钮、轻提示。
 
+use crate::shortcuts::Action;
 use std::time::Duration;
 
 use egui::containers::menu::MenuButton;
@@ -175,14 +176,14 @@ impl App {
         let t = tr();
         let many = self.folder.len() > 1;
         let has = self.shown.is_some();
-        let prev = widgets::icon_button(ui, Icon::Prev, t.prev, "←", many);
+        let prev = widgets::icon_button(ui, Icon::Prev, t.prev, &self.settings.shortcuts.view(Action::Previous), many);
         self.flip_button(&prev, -1, many);
         let pos = if self.folder.is_empty() { String::new() } else { format!("{} / {}", self.folder.index + 1, self.folder.len()) };
         ui.add_sized([76.0, 32.0], egui::Label::new(egui::RichText::new(pos).size(13.0)));
-        let next = widgets::icon_button(ui, Icon::Next, t.next, "→", many);
+        let next = widgets::icon_button(ui, Icon::Next, t.next, &self.settings.shortcuts.view(Action::Next), many);
         self.flip_button(&next, 1, many);
         widgets::separator(ui);
-        if widgets::icon_button(ui, Icon::ZoomOut, t.zoom_out, "Ctrl+-", has).clicked() {
+        if widgets::icon_button(ui, Icon::ZoomOut, t.zoom_out, &self.settings.shortcuts.view(Action::ZoomOut), has).clicked() {
             self.zoom_step(false);
         }
         let pct = format!("{:.0}%", self.view.zoom * 100.0);
@@ -224,15 +225,15 @@ impl App {
             self.zoom_text = format!("{:.0}", self.view.zoom * 100.0);
             self.zoom_focus = true;
         }
-        if widgets::icon_button(ui, Icon::ZoomIn, t.zoom_in, "Ctrl+=", has).clicked() {
+        if widgets::icon_button(ui, Icon::ZoomIn, t.zoom_in, &self.settings.shortcuts.view(Action::ZoomIn), has).clicked() {
             self.zoom_step(true);
         }
         // 窗口窄时不放「适应窗口」「原始大小」按钮（Ctrl+0 / Ctrl+1、双击还在）
         if self.canvas.width() >= 640.0 {
-            if widgets::icon_button(ui, Icon::Fit, t.fit, "Ctrl+0", has).clicked() {
+            if widgets::icon_button(ui, Icon::Fit, t.fit, &self.settings.shortcuts.view(Action::Fit), has).clicked() {
                 self.zoom_fit_shown();
             }
-            if widgets::icon_button(ui, Icon::Actual, t.actual, "Ctrl+1", has).clicked() {
+            if widgets::icon_button(ui, Icon::Actual, t.actual, &self.settings.shortcuts.view(Action::Actual), has).clicked() {
                 self.zoom_actual();
             }
         }
@@ -242,17 +243,17 @@ impl App {
             self.save_settings();
         }
         widgets::separator(ui);
-        if widgets::icon_button(ui, Icon::RotateCw, t.rotate_cw, "Ctrl+R", has).clicked() {
+        if widgets::icon_button(ui, Icon::RotateCw, t.rotate_cw, &self.settings.shortcuts.view(Action::RotateCw), has).clicked() {
             self.rotate(true);
         }
         // 只显示着缩略图时也能编辑：点了先解码原图，到了再进入
         let editable = has && self.has_image() && !self.is_animated();
         let tip = if self.is_animated() { t.anim_no_edit } else { t.edit };
-        if widgets::icon_button(ui, Icon::Edit, tip, "E", editable).clicked() {
+        if widgets::icon_button(ui, Icon::Edit, tip, &self.settings.shortcuts.view(Action::Edit), editable).clicked() {
             self.enter_edit(super::edit::Tool::Select);
         }
         let deletable = self.cur.as_ref().is_some_and(|c| !c.clipboard);
-        let del = widgets::icon_button_ex(ui, Icon::Delete, t.delete, "Del", deletable, false, None);
+        let del = widgets::icon_button_ex(ui, Icon::Delete, t.delete, &self.settings.shortcuts.view(Action::DeleteFile), deletable, false, None);
         if del.hovered() && deletable {
             // 悬停变红
             let r = Rect::from_center_size(del.rect.center(), Vec2::splat(widgets::ICON));
@@ -269,7 +270,7 @@ impl App {
         if thumbnails.clicked() {
             self.set_thumbnail_strip(!self.settings.thumbnail_strip);
         }
-        if widgets::icon_button_ex(ui, Icon::Info, t.info, "I", has, self.info_open, None).clicked() {
+        if widgets::icon_button_ex(ui, Icon::Info, t.info, &self.settings.shortcuts.view(Action::Info), has, self.info_open, None).clicked() {
             self.info_open = !self.info_open;
         }
     }
@@ -282,13 +283,13 @@ impl App {
         });
         let Some(play) = &mut self.play else { return };
         let (icon, tip) = if play.playing { (Icon::Pause, t.pause) } else { (Icon::Play, t.play) };
-        if widgets::icon_button(ui, icon, tip, "Space", true).clicked() {
+        if widgets::icon_button(ui, icon, tip, &self.settings.shortcuts.view(Action::Play), true).clicked() {
             play.toggle();
         }
-        if widgets::icon_button(ui, Icon::FramePrev, t.frame_prev, ",", true).clicked() {
+        if widgets::icon_button(ui, Icon::FramePrev, t.frame_prev, &self.settings.shortcuts.view(Action::FramePrev), true).clicked() {
             play.step(-1);
         }
-        if widgets::icon_button(ui, Icon::FrameNext, t.frame_next, ".", true).clicked() {
+        if widgets::icon_button(ui, Icon::FrameNext, t.frame_next, &self.settings.shortcuts.view(Action::FrameNext), true).clicked() {
             play.step(1);
         }
         let n = play.count();

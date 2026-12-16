@@ -100,6 +100,27 @@ impl Harness {
 }
 
 #[test]
+fn rebound_crop_key_switches_tools_but_preserves_text_input() {
+    use crate::shortcuts::{Action, Chord, Mode};
+    let mut h = Harness::new(vec2(1000., 700.), 1.);
+    h.app.settings.shortcuts.assign(Mode::Edit, Action::Crop, Some(Chord::plain(Key::J))).unwrap();
+    h.key(Modifiers::NONE, Key::C);
+    assert_eq!(h.ed().tool, Tool::Select);
+    h.key(Modifiers::NONE, Key::J);
+    assert_eq!(h.ed().tool, Tool::Crop);
+    h.key(Modifiers::NONE, Key::T);
+    assert_eq!(h.ed().tool, Tool::Text);
+    h.click(h.screen(pos2(20., 30.)));
+    assert!(h.ed().text.is_some());
+    h.frame(vec![
+        Event::Key { key: Key::J, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE },
+        Event::Text("j".into()),
+    ]);
+    assert_eq!(h.ed().tool, Tool::Text);
+    assert_eq!(h.ed().text.as_ref().unwrap().text, "j");
+}
+
+#[test]
 fn crop_defaults_to_original_and_remembers_explicit_ratio_on_reentry() {
     let mut h = Harness::new(vec2(1000.0, 700.0), 1.0);
     h.key(Modifiers::NONE, Key::C);

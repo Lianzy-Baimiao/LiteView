@@ -1,6 +1,7 @@
 //! 编辑模式的快捷键（PRD 第 8 节）。文本框输入时单键快捷键全部失效。
 
-use egui::{Event, Key, Modifiers};
+use egui::{Key, Modifiers};
+use crate::shortcuts::{Action, Mode};
 
 use super::ops::Xform;
 use super::{Drag, Editor, SaveThen, Tool};
@@ -21,122 +22,60 @@ impl App {
         }
         // 文本框（文字工具、颜色 HEX、调整大小的数字）里输入时，单键快捷键与撤销、全选、删除都交给文本框
         let typing = ctx.egui_wants_keyboard_input() || ed.text.is_some();
-        let (cmd, shift, none) = (Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::NONE);
-        let cmd_shift = cmd | shift;
+        let (shift, none) = (Modifiers::SHIFT, Modifiers::NONE);
         let k = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
         // Esc：文本框会放开焦点但不吃掉这个键，这里接着确认文字
         if k(none, Key::Escape) && !ctx.any_popup_open() {
             self.edit_escape(ctx, ed);
             return;
         }
-        // 剪切 / 复制 / 粘贴（egui 把 Ctrl+X、Shift+Del 转成 Cut 事件，Ctrl+C 转成 Copy；Ctrl+V 看按键抬起）
-        let (cut, copy, paste) = ctx.input(|i| {
-            let cut = i.events.iter().find_map(|e| matches!(e, Event::Cut).then_some(i.modifiers));
-            let copy = i.events.iter().any(|e| matches!(e, Event::Copy));
-            let paste = i.events.iter().any(|e| matches!(e, Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command && !modifiers.shift));
-            (cut, copy, paste)
-        });
-        if !typing {
-            match cut {
-                Some(m) if m.command && m.shift => self.edit_crop(ed),
-                Some(_) => self.edit_cut(ed),
-                None => {}
+        for action in self.settings.shortcuts.pressed(ctx, Mode::Edit, typing) {
+            match action {
+                Action::Cut => self.edit_cut(ed),
+                Action::Copy => self.edit_copy(ed),
+                Action::Paste => self.edit_paste(),
+                Action::CropSelection => self.edit_crop(ed),
+                Action::Undo => self.edit_undo(ed),
+                Action::Redo => self.edit_redo(ed),
+                Action::Finish => {
+                    self.edit_save(ed, SaveThen::Exit);
+                    return;
+                }
+                Action::SaveAs => self.edit_save_as(ed, SaveThen::Stay),
+                Action::Save => self.edit_save(ed, SaveThen::Stay),
+                #[cfg(windows)]
+                Action::Print => {
+                    self.open_print_edit(ed);
+                    return;
+                }
+                Action::Resize => self.open_resize(ed),
+                Action::RotateCw => self.edit_transform(ed, Xform::Cw),
+                Action::RotateCcw => self.edit_transform(ed, Xform::Ccw),
+                Action::Fit => self.zoom_fit_shown(),
+                Action::Actual => self.zoom_actual(),
+                Action::ZoomIn | Action::ZoomOut => self.zoom_step(action == Action::ZoomIn),
+                Action::Fullscreen => self.toggle_fullscreen(ctx),
+                Action::SelectAll => self.edit_select_all(ed),
+                Action::DeleteSelection => self.edit_delete(ed),
+                Action::Select => self.switch_tool(ed, Tool::Select),
+                Action::Crop => self.switch_tool(ed, Tool::Crop),
+                Action::Pencil => self.switch_tool(ed, Tool::Pencil),
+                Action::Brush => self.switch_tool(ed, Tool::Brush),
+                Action::Eraser => self.switch_tool(ed, Tool::Eraser),
+                Action::Fill => self.switch_tool(ed, Tool::Fill),
+                Action::Picker => self.switch_tool(ed, Tool::Picker),
+                Action::Text => self.switch_tool(ed, Tool::Text),
+                Action::Shape => self.switch_tool(ed, Tool::Shape),
+                Action::Redact => self.switch_tool(ed, Tool::Redact),
+                Action::Smaller | Action::Larger => self.adjust_size(ed, action == Action::Larger),
+                Action::Swap => std::mem::swap(&mut self.settings.color1, &mut self.settings.color2),
+                _ => {}
             }
-            if copy {
-                self.edit_copy(ed);
-            }
-            if paste {
-                self.edit_paste();
-            }
         }
-        if typing {
-            // 文本框自己处理撤销
-        } else if k(cmd_shift, Key::Z) || k(cmd, Key::Y) {
-            self.edit_redo(ed);
-        } else if k(cmd, Key::Z) {
-            self.edit_undo(ed);
-        }
-        if k(cmd, Key::Enter) {
-            self.edit_save(ed, SaveThen::Exit);
-            return;
-        }
-        if k(cmd_shift, Key::S) {
-            self.edit_save_as(ed, SaveThen::Stay);
-        } else if k(cmd, Key::S) {
-            self.edit_save(ed, SaveThen::Stay);
-        }
-        // 打印当前合成结果（进行中的文字、选区先定下来）
-        #[cfg(windows)]
-        if k(cmd, Key::P) {
-            self.open_print_edit(ed);
-            return;
-        }
-        if k(cmd, Key::W) {
-            self.open_resize(ed);
-        }
-        if k(cmd_shift, Key::R) {
-            self.edit_transform(ed, Xform::Ccw);
-        } else if k(cmd, Key::R) {
-            self.edit_transform(ed, Xform::Cw);
-        }
-        if k(cmd, Key::Num0) {
-            self.zoom_fit_shown();
-        }
-        if k(cmd, Key::Num1) {
-            self.zoom_actual();
-        }
-        if k(cmd, Key::Equals) || k(cmd, Key::Plus) {
-            self.zoom_step(true);
-        }
-        if k(cmd, Key::Minus) {
-            self.zoom_step(false);
-        }
-        if k(none, Key::F11) {
-            self.toggle_fullscreen(ctx);
-        }
-        if typing {
-            return;
-        }
+        if typing { return; }
         if ed.crop.is_some() && !ctx.any_popup_open() && k(none, Key::Enter) {
             self.apply_crop(ed);
             return;
-        }
-        if k(cmd, Key::A) {
-            self.edit_select_all(ed);
-        }
-        if k(none, Key::Delete) {
-            self.edit_delete(ed);
-        }
-        if k(none, Key::Plus) || k(none, Key::Equals) {
-            self.zoom_step(true);
-        }
-        if k(none, Key::Minus) {
-            self.zoom_step(false);
-        }
-        for (key, tool) in [
-            (Key::S, Tool::Select),
-            (Key::C, Tool::Crop),
-            (Key::P, Tool::Pencil),
-            (Key::B, Tool::Brush),
-            (Key::E, Tool::Eraser),
-            (Key::G, Tool::Fill),
-            (Key::I, Tool::Picker),
-            (Key::T, Tool::Text),
-            (Key::U, Tool::Shape),
-            (Key::M, Tool::Redact),
-        ] {
-            if k(none, key) {
-                self.switch_tool(ed, tool);
-            }
-        }
-        if k(none, Key::OpenBracket) {
-            self.adjust_size(ed, false);
-        }
-        if k(none, Key::CloseBracket) {
-            self.adjust_size(ed, true);
-        }
-        if k(none, Key::X) {
-            std::mem::swap(&mut self.settings.color1, &mut self.settings.color2);
         }
         // 方向键微调浮动选区（Shift 每次 10 像素）
         for (key, d) in [(Key::ArrowLeft, egui::vec2(-1.0, 0.0)), (Key::ArrowRight, egui::vec2(1.0, 0.0)), (Key::ArrowUp, egui::vec2(0.0, -1.0)), (Key::ArrowDown, egui::vec2(0.0, 1.0))] {

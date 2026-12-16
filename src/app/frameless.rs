@@ -2,6 +2,7 @@
 //! 图片整张在窗口里时拖图片移动窗口（普通未最大化窗口也支持，Shift + 拖强制移动），拖窗口边缘改大小。移动、改大小都交给系统
 //! （`StartDrag` / `BeginResize`），贴边分屏、拖到别的屏和有标题栏时一样。编辑时临时恢复系统标题栏。
 
+use crate::shortcuts::Action;
 use egui::{Align2, Area, Color32, CursorIcon, FontId, Id, Order, Pos2, Rect, ResizeDirection, Sense, Stroke, StrokeKind, ViewportCommand, pos2, vec2};
 
 use super::App;
@@ -545,7 +546,7 @@ impl App {
     pub(crate) fn toggle_borderless(&mut self) {
         self.settings.window.borderless = !self.settings.window.borderless;
         if self.settings.window.borderless {
-            self.show_toast(tr().borderless_tip);
+            self.show_toast(crate::i18n::fill(tr().borderless_tip, &[&self.settings.shortcuts.view(Action::Borderless)]));
         }
     }
 

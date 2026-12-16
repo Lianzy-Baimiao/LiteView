@@ -1,5 +1,6 @@
 //! 编辑模式的画布：图片、选区与控制点、浮动选区、打码画笔的圆圈光标；右键菜单；光标形状。
 
+use crate::shortcuts::Action;
 use egui::{Color32, CursorIcon, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, vec2};
 
 use super::pointer::{handles, hit_handle};
@@ -233,36 +234,35 @@ impl App {
     fn edit_menu(&mut self, ui: &mut egui::Ui, ed: &mut Editor) {
         ui.set_min_width(200.0);
         let t = tr();
-        let c = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let has_sel = ed.sel.is_some() || ed.floating.is_some();
         let item = |ui: &mut egui::Ui, text: &str, sc: String, on: bool| ui.add_enabled(on, egui::Button::new(text).shortcut_text(sc)).clicked();
-        if item(ui, t.copy_image, format!("{c}C"), true) {
+        if item(ui, t.copy_image, self.settings.shortcuts.edit(Action::Copy), true) {
             self.edit_copy(ed);
             ui.close();
         }
-        if item(ui, t.cut, format!("{c}X"), has_sel) {
+        if item(ui, t.cut, self.settings.shortcuts.edit(Action::Cut), has_sel) {
             self.edit_cut(ed);
             ui.close();
         }
-        if item(ui, t.paste, format!("{c}V"), true) {
+        if item(ui, t.paste, self.settings.shortcuts.edit(Action::Paste), true) {
             self.edit_paste();
             ui.close();
         }
         ui.separator();
-        if item(ui, t.t_crop, format!("{c}Shift+X"), has_sel) {
+        if item(ui, t.t_crop, self.settings.shortcuts.edit(Action::CropSelection), has_sel) {
             self.edit_crop(ed);
             ui.close();
         }
-        if item(ui, t.p_select_all, format!("{c}A"), true) {
+        if item(ui, t.p_select_all, self.settings.shortcuts.edit(Action::SelectAll), true) {
             self.edit_select_all(ed);
             ui.close();
         }
-        if item(ui, t.delete_sel, "Del".into(), has_sel) {
+        if item(ui, t.delete_sel, self.settings.shortcuts.edit(Action::DeleteSelection), has_sel) {
             self.edit_delete(ed);
             ui.close();
         }
         ui.separator();
-        if item(ui, t.undo, format!("{c}Z"), ed.doc.can_undo() || ed.floating.is_some()) {
+        if item(ui, t.undo, self.settings.shortcuts.edit(Action::Undo), ed.doc.can_undo() || ed.floating.is_some()) {
             self.edit_undo(ed);
             ui.close();
         }

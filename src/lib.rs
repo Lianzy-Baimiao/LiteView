@@ -20,6 +20,7 @@ pub mod platform;
 pub mod print;
 pub mod save;
 pub mod settings;
+mod shortcuts;
 pub mod single;
 pub mod startup;
 pub mod ui;

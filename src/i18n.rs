@@ -116,7 +116,7 @@ strings! {
     only_one: "只有这一张图片", "This is the only image";
     nothing_to_paste: "剪贴板里没有图片", "No image on the clipboard";
     // 空状态
-    empty_hint: "或把图片拖到这里，Ctrl+V 粘贴", "or drop an image here, Ctrl+V to paste";
+    empty_hint: "或把图片拖到这里，{} 粘贴", "or drop an image here, {} to paste";
     // 打不开
     cannot_open: "无法打开此图片", "Can't open this image";
     err_unsupported: "不支持这种格式", "This format isn't supported";
@@ -238,12 +238,23 @@ strings! {
     s_homepage: "项目主页", "Project page";
     s_coming: "下一个版本提供", "Coming in the next version";
     s_keys: "快捷键", "Shortcuts";
-    keys_table: "操作|查看|编辑\n上一张 / 下一张|← → / PgUp PgDn / 鼠标侧键；按住连续翻|—\n第一张 / 最后一张|Home / End|—\n缩放|滚轮（缩放模式）/ Ctrl+滚轮 / Ctrl+= / Ctrl+- / + -|滚轮 / Ctrl+= / Ctrl+- / + -\n切换滚轮模式|单击鼠标中键|—\n适应窗口 / 100%|Ctrl+0 / Ctrl+1，双击切换|Ctrl+0 / Ctrl+1\n平移|左键拖动|空格 + 左键拖动 / 中键拖动\n全屏|F11|F11\n无边框（Windows）|Ctrl+B|—\n动图 播放 / 暂停|空格|—\n上一帧 / 下一帧|, / .|—\n旋转|Ctrl+R / Ctrl+Shift+R|同左（改像素）\n编辑 / 打码|E / M|—\n复制 / 剪切 / 粘贴|Ctrl+C / — / Ctrl+V|Ctrl+C / Ctrl+X / Ctrl+V\n复制文件路径|Ctrl+Shift+C|—\n全选 / 删除选区|—|Ctrl+A / Del\n裁剪到选区 / 调整大小|—|Ctrl+Shift+X / Ctrl+W\n撤销 / 重做|—|Ctrl+Z / Ctrl+Y\n保存 / 另存为|Ctrl+S / Ctrl+Shift+S|Ctrl+S / Ctrl+Shift+S\n删除文件|Del / Shift+Del|—\n重命名 / 图片信息|F2 / I|—\n打开 / 设置|Ctrl+O / Ctrl+,|—\n工具|—|选择 S、裁剪 C、铅笔 P、刷子 B、橡皮擦 E、颜料桶 G、取色器 I、文字 T、形状 U、打码 M\n圆圈 / 笔的大小|—|[ / ]\n交换主色 / 辅色|—|X\n完成编辑|—|Ctrl+Enter\n关闭窗口|Ctrl+W；双击关闭可在设置里选|—\nEsc|关闭窗口（全屏时先退出全屏）|依次取消；都没有时退出编辑", "Action|Viewing|Editing\nPrevious / next|← → / PgUp PgDn / mouse side buttons; hold to keep going|—\nFirst / last|Home / End|—\nZoom|Wheel (zoom mode) / Ctrl+wheel / Ctrl+= / Ctrl+- / + -|Wheel / Ctrl+= / Ctrl+- / + -\nSwitch wheel mode|Middle-click|—\nFit / 100%|Ctrl+0 / Ctrl+1, double-click|Ctrl+0 / Ctrl+1\nPan|Drag|Space + drag / middle-drag\nFull screen|F11|F11\nBorderless (Windows)|Ctrl+B|—\nPlay / pause animation|Space|—\nPrevious / next frame|, / .|—\nRotate|Ctrl+R / Ctrl+Shift+R|Same (changes pixels)\nEdit / redact|E / M|—\nCopy / cut / paste|Ctrl+C / — / Ctrl+V|Ctrl+C / Ctrl+X / Ctrl+V\nCopy file path|Ctrl+Shift+C|—\nSelect all / delete selection|—|Ctrl+A / Del\nCrop to selection / resize|—|Ctrl+Shift+X / Ctrl+W\nUndo / redo|—|Ctrl+Z / Ctrl+Y\nSave / save as|Ctrl+S / Ctrl+Shift+S|Ctrl+S / Ctrl+Shift+S\nDelete file|Del / Shift+Del|—\nRename / image info|F2 / I|—\nOpen / settings|Ctrl+O / Ctrl+,|—\nTools|—|Select S, Crop C, Pencil P, Brush B, Eraser E, Fill G, Picker I, Text T, Shapes U, Redact M\nCircle / brush size|—|[ / ]\nSwap colors|—|X\nFinish editing|—|Ctrl+Enter\nClose window|Ctrl+W; double-click can close it too (Settings)|—\nEsc|Close the window (leave full screen first)|Cancel step by step, then leave editing";
+    keys_first: "第一张", "First image";
+    keys_last: "最后一张", "Last image";
+    keys_play: "播放 / 暂停", "Play / pause";
+    keys_smaller: "减小画笔", "Decrease brush size";
+    keys_larger: "增大画笔", "Increase brush size";
+    keys_hint: "点击快捷键后直接按下新组合，Esc 取消录入。", "Click a shortcut and press the new keys. Esc cancels recording.";
+    keys_record: "请按键…", "Press keys…";
+    keys_reset: "恢复默认", "Reset";
+    keys_reset_all: "重置本页", "Reset this mode";
+    keys_taken: "已用于“{}”", "Already used by {}";
+    keys_reserved: "此按键已保留，请换一个", "Reserved key. Try another.";
+    keys_view_help: "按住翻图键连续翻图，鼠标侧键也能翻图。单击中键切换滚轮模式，Ctrl+滚轮缩放，拖动平移。Esc 关闭浮层、退出全屏或关闭窗口。", "Hold a navigation key to keep paging or use the mouse side buttons. Middle-click switches wheel mode. Ctrl+wheel zooms. Drag to pan. Esc dismisses panels, leaves fullscreen or closes the window.";
+    keys_edit_help: "空格加拖动或按住中键平移。方向键移动选区，按住 Shift 每次移动 10 像素。Enter 应用裁剪，Esc 取消当前操作或退出编辑。", "Pan with Space+drag or middle-drag. Arrow keys move the selection, Shift moves it by 10 pixels. Enter applies the crop. Esc cancels the current operation or leaves the editor.";
     close: "关闭", "Close";
     borderless: "无边框", "Borderless";
     borderless_keep_size: "无边框时保留窗口大小", "Keep window size when borderless";
     borderless_outline: "无边框时显示细边框", "Show outline when borderless";
-    keys_drag_window_row: "移动窗口（Windows）|整图可见时拖动 / Shift + 拖动|—", "Move window (Windows)|Drag if image fits / Shift + drag|—";
     keys_drag_window_tip: "仅查看时可用，全屏时禁用。普通窗口最大化时须先还原；无边框窗口可直接拖出还原。Shift + 拖动可在图片超出窗口时强制移动窗口。", "Available while viewing, outside fullscreen. Restore a maximized normal window first; borderless windows can be dragged out of maximized mode. Shift + drag moves the window even when the image is larger than it.";
     always_on_top: "窗口置顶", "Always on top";
     rotate_flip: "旋转和翻转", "Rotate and flip";
@@ -255,7 +266,7 @@ strings! {
     maximize: "最大化", "Maximize";
     restore_window: "还原", "Restore";
     see_through_restart: "重新打开 LiteView 后，无边框窗口里图片透明的地方才会透出桌面", "Reopen LiteView to let transparent parts of the image show the desktop in the borderless window";
-    borderless_tip:"无边框：鼠标移到顶部出现标题栏，拖图片移动窗口；Ctrl+B 恢复", "Borderless: the title bar appears at the top, drag the image to move the window; Ctrl+B to go back";
+    borderless_tip:"无边框：鼠标移到顶部出现标题栏，拖图片移动窗口；{} 恢复", "Borderless: the title bar appears at the top, drag the image to move the window; {} to go back";
     name_exists: "已有同名文件", "A file with that name already exists";
     // 图片信息
     i_name: "文件名", "Name";
@@ -452,7 +463,6 @@ strings! {
     pr_failed: "打印失败：{}", "Printing failed: {}";
     pr_file_filter: "打印输出", "Print output";
     pr_bad_margin: "边距太大，纸上没有地方可印", "The margin is too large: nothing fits on the paper";
-    keys_print_row: "打印|Ctrl+P|Ctrl+P", "Print|Ctrl+P|Ctrl+P";
 }
 
 #[cfg(test)]

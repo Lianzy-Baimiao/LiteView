@@ -195,6 +195,7 @@ pub struct Settings {
     pub ask_default_app: bool,
     pub fit_mode: FitMode,
     pub wheel: WheelAction,
+    pub shortcuts: crate::shortcuts::Shortcuts,
     pub toolbar_pinned: bool,
     pub hide_toolbar_fullscreen: bool,
     pub custom_crop: [u16; 2],
@@ -290,6 +291,7 @@ impl Default for Settings {
             ask_default_app: true,
             fit_mode: FitMode::Fit,
             wheel: WheelAction::Zoom,
+            shortcuts: Default::default(),
             toolbar_pinned: false,
             hide_toolbar_fullscreen: true,
             custom_crop: [21, 9],
@@ -394,6 +396,7 @@ impl Settings {
         if user.get("sort_explorer").is_none() {
             s.sort_explorer = s.sort == SortKey::Name && !s.sort_desc;
         }
+        s.shortcuts.validate();
         s.background_opacity = s.background_opacity.map(|percent| percent.min(100));
         if s.custom_crop.contains(&0) {
             s.custom_crop = Self::default().custom_crop;
@@ -447,7 +450,11 @@ fn file() -> PathBuf {
 fn merge(disk: &Settings, base: &Settings, mine: &Settings) -> Settings {
     let (Ok(mut d), Ok(b), Ok(m)) = (serde_json::to_value(disk), serde_json::to_value(base), serde_json::to_value(mine)) else { return mine.clone() };
     apply_changes(&mut d, &b, &m);
-    serde_json::from_value(d).unwrap_or_else(|_| mine.clone())
+    let mut merged: Settings = serde_json::from_value(d).unwrap_or_else(|_| mine.clone());
+    if mine.shortcuts != base.shortcuts && disk.shortcuts != base.shortcuts {
+        merged.shortcuts = mine.shortcuts.merge(&base.shortcuts, &disk.shortcuts);
+    }
+    merged
 }
 
 fn apply_changes(disk: &mut serde_json::Value, base: &serde_json::Value, mine: &serde_json::Value) {
@@ -711,6 +718,26 @@ mod tests {
         assert_eq!(saved.theme, ThemeMode::Light);
         assert!(saved.single_instance && saved.window.borderless);
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn windows_merge_shortcut_edits_per_action_and_resolve_conflicts() {
+        use crate::shortcuts::{Action, Chord, Mode};
+        let mut base = Settings::default();
+        base.shortcuts.assign(Mode::View, Action::Info, Some(Chord::plain(egui::Key::J))).unwrap();
+        let mut a = base.clone();
+        a.shortcuts.assign(Mode::View, Action::Next, Some(Chord::plain(egui::Key::K))).unwrap();
+        let mut b = base.clone();
+        b.shortcuts.assign(Mode::View, Action::Info, None).unwrap();
+        b.shortcuts.assign(Mode::Edit, Action::Crop, Some(Chord::plain(egui::Key::K))).unwrap();
+        let result = merge(&a, &base, &b);
+        assert_eq!(result.shortcuts.view(Action::Info), "I");
+        assert_eq!(result.shortcuts.view(Action::Next), "K");
+        assert_eq!(result.shortcuts.edit(Action::Crop), "K");
+        b.shortcuts.assign(Mode::View, Action::Previous, Some(Chord::plain(egui::Key::K))).unwrap();
+        let result = merge(&a, &base, &b);
+        assert_eq!(result.shortcuts.view(Action::Previous), "K");
+        assert_eq!(result.shortcuts.view(Action::Next), base.shortcuts.view(Action::Next));
     }
 
     #[test]

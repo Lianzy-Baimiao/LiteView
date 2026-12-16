@@ -1,5 +1,6 @@
 //! 主色 / 辅色和纯色打码共用调色板（20 个预设色 + 最近用过的 10 个 + 自定义）；X 交换主色和辅色。
 
+use crate::shortcuts::Action;
 use egui::{Color32, CornerRadius, Popup, PopupCloseBehavior, Sense, Stroke, Vec2, vec2};
 
 use super::Editor;
@@ -53,7 +54,7 @@ impl App {
                 }
             }
         }
-        if widgets::icon_button(ui, Icon::Swap, t.swap_colors, "X", true).clicked() {
+        if widgets::icon_button(ui, Icon::Swap, t.swap_colors, &self.settings.shortcuts.edit(Action::Swap), true).clicked() {
             std::mem::swap(&mut self.settings.color1, &mut self.settings.color2);
         }
     }

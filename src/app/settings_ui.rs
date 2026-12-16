@@ -178,21 +178,6 @@ fn background_rows(ui: &mut Ui, settings: &mut Settings, automatic: u8, capabili
     pick
 }
 
-/// 快捷键表的各行（Windows 的拖窗和打印说明分别插在全屏、打开 / 设置前面）
-fn keys_lines(t: &crate::i18n::Strings) -> Vec<&'static str> {
-    let lines: Vec<&'static str> = t.keys_table.lines().collect();
-    #[cfg(windows)]
-    let lines = {
-        let mut lines = lines;
-        let at = lines.iter().position(|l| l.contains("F11")).unwrap_or(lines.len());
-        lines.insert(at, t.keys_drag_window_row);
-        let at = lines.iter().position(|l| l.contains("Ctrl+O")).unwrap_or(lines.len());
-        lines.insert(at, t.keys_print_row);
-        lines
-    };
-    lines
-}
-
 #[cfg(windows)]
 fn assoc_page(ui: &mut Ui, s: &mut Settings) -> Option<String> {
     super::assoc_ui::show(ui, s)
@@ -216,7 +201,7 @@ impl App {
         }
         let Some(mut page) = self.settings_page else { return };
         let before = self.settings.clone();
-        let picking = self.settings_color.is_some();
+        let picking = self.settings_color.is_some() || self.shortcut_ui.recording();
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(0)).corner_radius(egui::CornerRadius::same(8));
         // 窗口小时设置窗口跟着缩小（右边内容可滚动）
         let screen = ctx.content_rect().size();
@@ -236,7 +221,7 @@ impl App {
     pub(crate) fn settings_window_ui(&mut self, win: &egui::Context) -> bool {
         let Some(mut page) = self.settings_page else { return true };
         let before = self.settings.clone();
-        let picking = self.settings_color.is_some();
+        let picking = self.settings_color.is_some() || self.shortcut_ui.recording();
         let size = win.content_rect().size();
         egui::Area::new(egui::Id::new("settings-window")).fixed_pos(egui::Pos2::ZERO).show(win, |ui| self.settings_body(ui, &mut page, size.x, size.y));
         self.settings_page = Some(page);
@@ -252,12 +237,18 @@ impl App {
     /// 关掉设置：存一次
     pub(crate) fn close_settings(&mut self) {
         self.settings_color = None;
+        self.shortcut_ui.cancel();
         self.settings_page = None;
         self.save_settings();
     }
 
     /// 左边分类、右边内容（可滚动），w × h 点
     fn settings_body(&mut self, ui: &mut Ui, page: &mut Page, w: f32, h: f32) {
+        if *page == Page::Keys {
+            self.shortcut_ui.capture(ui.ctx(), &mut self.settings.shortcuts);
+        } else {
+            self.shortcut_ui.cancel();
+        }
         ui.scope(|ui| {
             if self.settings_color.is_some() {
                 ui.disable();
@@ -326,6 +317,7 @@ impl App {
                         .fill(if on { p.hover } else { egui::Color32::TRANSPARENT })
                         .min_size(egui::vec2(nav, 32.0));
                     if ui.add(b).clicked() {
+                        self.shortcut_ui.cancel();
                         *page = pg;
                     }
                 }
@@ -453,21 +445,7 @@ impl App {
                     toast = Some(m);
                 }
             }
-            Page::Keys => {
-                let p = theme::palette(ui.ctx());
-                egui::Grid::new("keys").num_columns(3).striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
-                    for (i, line) in keys_lines(t).iter().enumerate() {
-                        for cell in line.split('|') {
-                            let text = RichText::new(cell).size(13.0);
-                            let response = ui.label(if i == 0 { text.color(p.text_weak) } else { text.color(p.text) });
-                            if *line == t.keys_drag_window_row {
-                                response.on_hover_text(t.keys_drag_window_tip);
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-            }
+            Page::Keys => self.shortcut_ui.show(ui, &mut s.shortcuts),
             Page::About => {
                 let p = theme::palette(ui.ctx());
                 ui.label(RichText::new(format!("{}  {}", t.app_name, fill(t.s_version, &[&env!("CARGO_PKG_VERSION")]))).size(16.0));

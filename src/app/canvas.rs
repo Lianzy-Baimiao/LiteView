@@ -1,5 +1,6 @@
 //! 画布：背景、棋盘格、图片；拖动平移（带惯性）、滚轮缩放、双击切换；空状态 / 出错 / 加载中。
 
+use crate::shortcuts::Action;
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, CursorIcon, FontId, Rect, Sense, Vec2, vec2};
@@ -382,7 +383,7 @@ impl App {
             self.open_dialog(ui.ctx());
         }
         child.add_space(10.0);
-        child.label(egui::RichText::new(t.empty_hint).color(p.text_weak).size(13.0));
+        child.label(egui::RichText::new(crate::i18n::fill(t.empty_hint, &[&self.settings.shortcuts.view(Action::Paste)])).color(p.text_weak).size(13.0));
     }
 
     fn error_state(&mut self, ui: &mut egui::Ui, rect: Rect, e: &Error) {

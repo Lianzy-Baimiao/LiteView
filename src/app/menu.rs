@@ -1,5 +1,6 @@
 //! 右键菜单（PRD 6.5）与确认框（只用在不可撤销的操作上，按钮写清动作）。
 
+use crate::shortcuts::Action;
 use egui::RichText;
 
 use super::{App, Dialog};
@@ -70,16 +71,15 @@ impl App {
         let p = theme::palette(ui.ctx());
         let has_img = self.has_image();
         let has_file = self.cur.as_ref().is_some_and(|c| !c.clipboard);
-        let c = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let item = |ui: &mut egui::Ui, text: &str, sc: String, on: bool| ui.add_enabled(on, egui::Button::new(text).shortcut_text(sc)).clicked();
-        if item(ui, t.open_file, format!("{c}O"), true) {
+        if item(ui, t.open_file, self.settings.shortcuts.view(Action::Open), true) {
             ui.close();
             self.open_dialog(ui.ctx());
         }
         ui.separator();
         // 动图只看，不能编辑、打码
         let editable = has_img && !self.is_animated();
-        let edit = ui.add_enabled(editable, egui::Button::new(t.edit).shortcut_text("E"));
+        let edit = ui.add_enabled(editable, egui::Button::new(t.edit).shortcut_text(self.settings.shortcuts.view(Action::Edit)));
         if has_img && !editable {
             edit.clone().on_disabled_hover_text(t.anim_no_edit);
         }
@@ -87,31 +87,31 @@ impl App {
             ui.close();
             self.enter_edit(super::edit::Tool::Select);
         }
-        if item(ui, t.mosaic, "M".into(), editable) {
+        if item(ui, t.mosaic, self.settings.shortcuts.view(Action::Redact), editable) {
             ui.close();
             self.enter_edit(super::edit::Tool::Redact);
         }
         ui.separator();
-        if item(ui, t.copy_image, format!("{c}C"), has_img) {
+        if item(ui, t.copy_image, self.settings.shortcuts.view(Action::Copy), has_img) {
             self.copy_image();
             ui.close();
         }
         let save_label = if self.is_animated() { t.export_frame } else { t.save_as };
-        if item(ui, save_label, format!("{c}Shift+S"), has_img) {
+        if item(ui, save_label, self.settings.shortcuts.view(Action::SaveAs), has_img) {
             ui.close();
             self.save_as();
         }
         #[cfg(windows)]
-        if item(ui, t.print, format!("{c}P"), has_img) {
+        if item(ui, t.print, self.settings.shortcuts.view(Action::Print), has_img) {
             ui.close();
             self.open_print();
         }
         ui.menu_button(t.rotate_flip, |ui| {
-            if item(ui, t.rotate_cw, format!("{c}R"), has_img) {
+            if item(ui, t.rotate_cw, self.settings.shortcuts.view(Action::RotateCw), has_img) {
                 self.rotate(true);
                 ui.close();
             }
-            if item(ui, t.rotate_ccw, format!("{c}Shift+R"), has_img) {
+            if item(ui, t.rotate_ccw, self.settings.shortcuts.view(Action::RotateCcw), has_img) {
                 self.rotate(false);
                 ui.close();
             }
@@ -125,11 +125,11 @@ impl App {
             }
         });
         ui.menu_button(t.file_menu, |ui| {
-            if item(ui, t.copy_path, format!("{c}Shift+C"), has_file) {
+            if item(ui, t.copy_path, self.settings.shortcuts.view(Action::CopyPath), has_file) {
                 self.copy_path(ui.ctx());
                 ui.close();
             }
-            if item(ui, t.rename, "F2".into(), has_file) {
+            if item(ui, t.rename, self.settings.shortcuts.view(Action::Rename), has_file) {
                 ui.close();
                 self.start_rename();
             }
@@ -151,7 +151,7 @@ impl App {
             }
         });
         ui.separator();
-        let del = egui::Button::new(RichText::new(t.delete).color(if has_file { p.danger } else { p.text_weak })).shortcut_text("Del");
+        let del = egui::Button::new(RichText::new(t.delete).color(if has_file { p.danger } else { p.text_weak })).shortcut_text(self.settings.shortcuts.view(Action::DeleteFile));
         if ui.add_enabled(has_file, del).clicked() {
             ui.close();
             self.request_delete(false);
@@ -160,7 +160,7 @@ impl App {
         ui.menu_button(t.window_menu, |ui| {
             if super::frameless::SUPPORTED {
                 let mut on = self.settings.window.borderless;
-                if ui.checkbox(&mut on, format!("{}    Ctrl+B", t.borderless)).clicked() {
+                if ui.checkbox(&mut on, format!("{}    {}", t.borderless, self.settings.shortcuts.view(Action::Borderless))).clicked() {
                     ui.close();
                     self.toggle_borderless();
                 }
@@ -178,11 +178,11 @@ impl App {
                 ui.close();
             }
         });
-        if item(ui, t.info, "I".into(), has_img) {
+        if item(ui, t.info, self.settings.shortcuts.view(Action::Info), has_img) {
             ui.close();
             self.info_open = true;
         }
-        if item(ui, t.settings, format!("{c},"), true) {
+        if item(ui, t.settings, self.settings.shortcuts.view(Action::Settings), true) {
             ui.close();
             self.open_settings(None);
         }
