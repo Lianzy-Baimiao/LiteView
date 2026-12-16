@@ -10,6 +10,11 @@ use rayon::prelude::*;
 use super::{Content, Decoded, Error, Info, Options, format_name, img_error};
 
 pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decoded, Error> {
+    if format == ImageFormat::Jpeg && crate::save::baseline_jpeg(data)
+        && let Some(decoded) = decode_jpeg(data, opts)?
+    {
+        return Ok(decoded);
+    }
     let mut reader = ImageReader::new(Cursor::new(data));
     reader.set_format(format);
     reader.limits(opts.image_limits());
@@ -25,7 +30,6 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
         Ok(o) => o,
     };
     let color = decoder.color_type();
-    let channels = color.channel_count();
     let rgba = if let Some(layout) = layout(color) {
         // 8 / 16 位灰度、RGB、RGBA（大多数 JPEG、PNG、TIFF）：直接解到最后的 RGBA 缓冲区开头，原地转成 8 位 RGBA，
         // 方向也原地转（转 90° 时原地转置）。以前原始像素、转好方向的和 RGBA 同时在内存里
@@ -53,7 +57,12 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
         img.apply_orientation(orientation);
         img.into_rgba8()
     };
-    Ok(Decoded {
+    Ok(still(data, format, color, rgba, exif, icc))
+}
+
+fn still(data: &[u8], format: ImageFormat, color: image::ColorType, rgba: RgbaImage, exif: Option<Vec<u8>>, icc: Option<Vec<u8>>) -> Decoded {
+    let channels = color.channel_count();
+    Decoded {
         info: Info {
             format: format_name(format),
             width: rgba.width(),
@@ -68,7 +77,44 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
             icc: icc.map(Arc::new),
         },
         content: Content::Still { image: Arc::new(rgba), levels: Vec::new() },
-    })
+    }
+}
+
+/// 与 image 使用同一个 JPEG 解码器，直接借用压缩数据，省去源文件副本及 RGB → RGBA 扩展。
+/// 仅处理常见的基线 YCbCr。其它色彩空间和需要容错的文件由原适配器处理。
+fn decode_jpeg(data: &[u8], opts: &Options) -> Result<Option<Decoded>, Error> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+
+    let options = DecoderOptions::default()
+        .set_strict_mode(true)
+        .set_max_width(super::MAX_SIDE as usize)
+        .set_max_height(super::MAX_SIDE as usize)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
+    if decoder.decode_headers().is_err() || decoder.input_colorspace() != Some(ColorSpace::YCbCr) {
+        return Ok(None);
+    }
+    let Some((w, h)) = decoder.dimensions() else { return Ok(None) };
+    let (w, h) = (w as u32, h as u32);
+    let color = image::ColorType::Rgb8;
+    opts.check_working(w, h, u64::from(color.bytes_per_pixel()) * 2 + 4)?;
+    let len = w as usize * h as usize * 4;
+    if decoder.output_buffer_size() != Some(len) {
+        return Ok(None);
+    }
+    let exif = decoder.exif().cloned();
+    let icc = decoder.icc_profile();
+    let orientation = exif.as_deref().and_then(Orientation::from_exif_chunk).unwrap_or(Orientation::NoTransforms);
+    let mut pixels = vec![0; len];
+    if decoder.decode_into(&mut pixels).is_err() {
+        return Ok(None);
+    }
+    let rgba = orient(pixels, w, h, orientation);
+    // 提前遇到结束标记时解码器可能留下一部分未写的行。
+    if super::has_translucent_pixels(&rgba) {
+        return Ok(None);
+    }
+    Ok(Some(still(data, ImageFormat::Jpeg, color, rgba, exif, icc)))
 }
 
 /// image 的 TIFF 适配器会先解出整张图再复制。单平面且无需色彩转换时直接写入目标。
@@ -603,6 +649,39 @@ mod tests {
             b.reverse();
             assert!(a == b, "len {len}");
         }
+    }
+
+    #[test]
+    fn jpeg_direct_output_preserves_color_metadata_and_fallbacks() {
+        use image::ImageEncoder;
+        let opts = Options::default();
+        for (w, h) in [(1, 1), (7, 17), (16, 16), (31, 9), (129, 65)] {
+            let src = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 31) as u8, (y * 97) as u8, (x * y) as u8]));
+            let mut data = Vec::new();
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 90);
+            encoder.set_icc_profile(b"test profile".to_vec()).unwrap();
+            encoder.encode_image(&src).unwrap();
+            let expected = image::load_from_memory(&data).unwrap().into_rgba8();
+            let d = decode_jpeg(&data, &opts).unwrap().expect("baseline JPEG");
+            assert_eq!(d.first_frame(), Some(&expected));
+            assert_eq!((d.info.channels, d.info.bits, d.info.has_alpha, d.info.jpeg_quality), (3, 8, false, Some(90)));
+            assert_eq!(d.info.icc.as_deref().unwrap(), b"test profile");
+            let limited = Options { max_alloc: u64::from(w * h) * 10 - 1, ..opts };
+            assert!(matches!(decode_jpeg(&data, &limited), Err(Error::TooLarge { .. })));
+            if w == 129 {
+                data.truncate(data.len() / 2);
+                if let Ok(expected) = image::load_from_memory(&data) {
+                    let d = decode(&data, ImageFormat::Jpeg, &opts).unwrap();
+                    assert_eq!(d.first_frame(), Some(&expected.into_rgba8()));
+                }
+            }
+        }
+        let mut gray = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut gray).encode_image(&image::GrayImage::new(13, 7)).unwrap();
+        assert!(decode_jpeg(&gray, &opts).unwrap().is_none());
+        let d = decode(&gray, ImageFormat::Jpeg, &opts).unwrap();
+        assert_eq!(d.info.channels, 1);
+        assert_eq!(d.first_frame(), Some(&image::load_from_memory(&gray).unwrap().into_rgba8()));
     }
 
     /// 整个解码：JPEG 带 EXIF 方向 1 ~ 8，结果与以前的路（apply_orientation → into_rgba8）逐像素相同

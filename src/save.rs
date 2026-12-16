@@ -496,7 +496,6 @@ fn is_apng(data: &[u8]) -> bool {
 
 /// JPEG 开头那些段（SOS 之前）里和方向有关的位置
 struct JpegHead {
-    #[cfg(windows)]
     baseline_components: Option<u8>,
     /// 第一个 APP1 Exif 段：(段开头 0xFF 的位置, 段长度字段的值)
     exif: Option<(usize, usize)>,
@@ -512,7 +511,6 @@ fn jpeg_head(data: &[u8]) -> Option<JpegHead> {
         return None;
     }
     let mut head = JpegHead {
-        #[cfg(windows)]
         baseline_components: None,
         exif: None,
         insert_at: 2,
@@ -531,7 +529,6 @@ fn jpeg_head(data: &[u8]) -> Option<JpegHead> {
                 continue;
             }
             0xDA => {
-                #[cfg(windows)]
                 if head.baseline_components != data.get(i + 4).copied() {
                     head.baseline_components = None;
                 }
@@ -546,7 +543,6 @@ fn jpeg_head(data: &[u8]) -> Option<JpegHead> {
             return None;
         }
         let body = &data[i + 4..i + 2 + len];
-        #[cfg(windows)]
         if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
             head.baseline_components = match body {
                 [8, _, _, _, _, count, ..] if marker == 0xC0 => Some(*count),
@@ -708,7 +704,6 @@ fn jpeg_tiff<'a>(data: &'a [u8], head: &JpegHead) -> Option<(Tiff<'a>, usize)> {
 }
 
 /// 仅基线 JPEG 且首个扫描包含全部分量，避免渐进式解码器缓存整幅系数。
-#[cfg(windows)]
 pub(crate) fn baseline_jpeg(data: &[u8]) -> bool {
     jpeg_head(data).is_some_and(|head| matches!(head.baseline_components, Some(1 | 3)))
 }
