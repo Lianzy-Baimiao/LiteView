@@ -17,7 +17,8 @@ egui = "=0.36.2"
 # 与 epaint 用同一个版本，启动时预检系统字体（不新增依赖）
 skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
 png = "=0.18.1"
-# 复用 image 已引入的解码器，TIFF 可以直接写入应用的像素缓冲区。
+# 复用 image 已引入的解码器，TIFF 和 EXR 可以直接写入应用的像素缓冲区。
+exr = "=1.74.2"
 tiff = "=0.11.3"
 image = { version = "=0.25.10", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 resvg = { version = "=0.48.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }

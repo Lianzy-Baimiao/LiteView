@@ -36,10 +36,22 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
             decoder.read_image(pixels).map_err(img_error)?;
         }
         to_rgba(buf, w, h, layout, orientation)
+    } else if matches!(format, ImageFormat::Hdr | ImageFormat::OpenExr) && matches!(color, image::ColorType::Rgb32F | image::ColorType::Rgba32F) {
+        let stride = usize::from(color.bytes_per_pixel());
+        let direct = if format == ImageFormat::OpenExr { read_exr_pixels(data, w, h, stride) } else { None };
+        let buf = match direct {
+            Some(buf) => buf,
+            None => {
+                let mut buf = vec![0; w as usize * h as usize * stride];
+                decoder.read_image(&mut buf).map_err(img_error)?;
+                buf
+            }
+        };
+        tonemap(buf, w, h, stride, orientation)
     } else {
         let mut img = DynamicImage::from_decoder(decoder).map_err(img_error)?;
         img.apply_orientation(orientation);
-        to_rgba8(img, format)
+        img.into_rgba8()
     };
     Ok(Decoded {
         info: Info {
@@ -401,25 +413,69 @@ fn gcd(mut a: usize, mut b: usize) -> usize {
     a
 }
 
-fn to_rgba8(img: DynamicImage, format: ImageFormat) -> RgbaImage {
-    let hdr = matches!(format, ImageFormat::Hdr | ImageFormat::OpenExr);
-    match img {
-        DynamicImage::ImageRgb32F(f) if hdr => tonemap(f.width(), f.height(), f.as_raw(), 3),
-        DynamicImage::ImageRgba32F(f) if hdr => tonemap(f.width(), f.height(), f.as_raw(), 4),
-        other => other.into_rgba8(),
+/// 只处理数据窗口覆盖整个显示窗口的单层 EXR。多层或有偏移时由 image 按原规则选择和裁剪。
+fn read_exr_pixels(data: &[u8], w: u32, h: u32, stride: usize) -> Option<Vec<u8>> {
+    use exr::prelude::*;
+    let reader = exr::block::read(Cursor::new(data), false).ok()?;
+    let [header] = reader.headers() else { return None };
+    let window = header.shared_attributes.display_window;
+    if header.own_attributes.layer_position != window.position || header.layer_size != window.size || window.size != Vec2(w as usize, h as usize) {
+        return None;
     }
+    // 让解码器直接生成可原地压缩的字节缓冲，避免从浮点数组复制一份整图。
+    let image = read()
+        .no_deep_data()
+        .largest_resolution_level()
+        .rgba_channels(
+            move |_, _| vec![0u8; window.size.area() * stride],
+            move |buf, pos, (r, g, b, a): (f32, f32, f32, f32)| {
+                let start = pos.flat_index_for_size(window.size) * stride;
+                buf[start..start + stride].copy_from_slice(&bytemuck::bytes_of(&[r, g, b, a])[..stride]);
+            },
+        )
+        .first_valid_layer()
+        .all_attributes()
+        .from_chunks(reader).ok()?;
+    Some(image.layer_data.channel_data.pixels)
 }
 
-/// 线性 → sRGB；1.0 为白，更亮的部分截断
-fn tonemap(w: u32, h: u32, src: &[f32], ch: usize) -> RgbaImage {
-    let mut out = vec![0u8; w as usize * h as usize * 4];
-    out.par_chunks_mut(4).zip(src.par_chunks(ch)).for_each(|(o, s)| {
-        for i in 0..3 {
-            o[i] = (linear_to_srgb(s[i]) * 255.0 + 0.5) as u8;
-        }
-        o[3] = if ch == 4 { (s[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8 } else { 255 };
+/// 线性 → sRGB，1.0 为白，更亮的部分截断。原地收紧为 RGBA8 后再处理方向。
+fn tonemap(mut buf: Vec<u8>, w: u32, h: u32, stride: usize, orientation: Orientation) -> RgbaImage {
+    let n = w as usize * h as usize;
+    let lookup = (n >= 65536).then(srgb_table);
+    convert_batches(&mut buf, n, stride, |p| {
+        let channel = |i: usize| f32::from_ne_bytes(p[i..i + 4].try_into().expect("float channel"));
+        let rgb = |i| display_channel(channel(i), lookup);
+        let alpha = if stride == 16 { (channel(12).clamp(0.0, 1.0) * 255.0 + 0.5) as u8 } else { 255 };
+        [rgb(0), rgb(4), rgb(8), alpha]
     });
-    RgbaImage::from_raw(w, h, out).expect("buffer size")
+    buf.truncate(n * 4);
+    buf.shrink_to_fit();
+    orient(buf, w, h, orientation)
+}
+
+// RGBE 和半精度 EXR 的有效尾数不超过 10 位。2⁻¹³ 以下转 sRGB8 后为 0，1 以上为 255。
+// 只对能精确表示的值查表，其余全精度 EXR 通道仍用原公式。
+const TABLE_START: u32 = 114 << 23; // 2⁻¹³ 的 f32 位模式
+const TABLE_LEN: usize = 13 * 1024;
+
+fn srgb_table() -> &'static [u8; TABLE_LEN] {
+    static TABLE: std::sync::OnceLock<[u8; TABLE_LEN]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| std::array::from_fn(|i| srgb_byte(f32::from_bits(TABLE_START + ((i as u32) << 13)))))
+}
+
+fn display_channel(v: f32, table: Option<&[u8; TABLE_LEN]>) -> u8 {
+    if let Some(table) = table {
+        let bits = v.to_bits().wrapping_sub(TABLE_START);
+        if bits & 0x1fff == 0 && let Some(&value) = table.get((bits >> 13) as usize) {
+            return value;
+        }
+    }
+    srgb_byte(v)
+}
+
+fn srgb_byte(v: f32) -> u8 {
+    (linear_to_srgb(v) * 255.0 + 0.5) as u8
 }
 
 fn linear_to_srgb(v: f32) -> f32 {
@@ -554,6 +610,56 @@ mod tests {
             old.apply_orientation(Orientation::from_exif(e).unwrap());
             assert_eq!(*image, old.into_rgba8(), "orientation {e}");
             assert_eq!(image.dimensions(), if e >= 5 { (24, 40) } else { (40, 24) });
+        }
+    }
+
+    #[test]
+    fn display_lookup_preserves_all_half_values_and_full_precision_neighbors() {
+        let table = Some(srgb_table());
+        for word in 0..=u16::MAX {
+            let v = exr::prelude::f16::from_bits(word).to_f32();
+            for sample in [v.next_down(), v, v.next_up()] {
+                assert_eq!(display_channel(sample, table), srgb_byte(sample), "{sample}");
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_and_exr_match_float_reference_after_in_place_conversion() {
+        use image::{Rgb, Rgb32FImage, Rgba, Rgba32FImage};
+        // 超过 convert_batches 的串行区，同时检查负数、超白、透明和通道顺序。
+        let rgb = Rgb32FImage::from_fn(321, 213, |x, y| Rgb([x as f32 / 257.0, y as f32 / 256.0, 0.003]));
+        let rgba = Rgba32FImage::from_fn(321, 213, |x, y| Rgba([-0.1, 1.3, y as f32 / 255.0, x as f32 / 320.0]));
+        for (src, format) in [
+            (DynamicImage::ImageRgb32F(rgb.clone()), ImageFormat::Hdr),
+            (DynamicImage::ImageRgb32F(rgb), ImageFormat::OpenExr),
+            (DynamicImage::ImageRgba32F(rgba), ImageFormat::OpenExr),
+        ] {
+            let mut data = Vec::new();
+            src.write_to(&mut Cursor::new(&mut data), format).unwrap();
+            let reference = image::load_from_memory_with_format(&data, format).unwrap();
+            if format == ImageFormat::OpenExr {
+                let bytes = read_exr_pixels(&data, 321, 213, usize::from(reference.color().bytes_per_pixel())).unwrap();
+                assert_eq!(bytes, reference.as_bytes());
+            }
+            let expected = RgbaImage::from_fn(321, 213, |x, y| {
+                let [r, g, b, a] = match &reference {
+                    DynamicImage::ImageRgb32F(img) => {
+                        let [r, g, b] = img.get_pixel(x, y).0;
+                        [r, g, b, 1.0]
+                    }
+                    DynamicImage::ImageRgba32F(img) => img.get_pixel(x, y).0,
+                    _ => panic!("expected floating point image"),
+                };
+                let channel = |v| (linear_to_srgb(v) * 255.0 + 0.5) as u8;
+                Rgba([channel(r), channel(g), channel(b), (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8])
+            });
+            let decoded = decode(&data, format, &Options::default()).unwrap();
+            assert_eq!(decoded.first_frame().unwrap(), &expected);
+            assert_eq!(decoded.info.bits, 32);
+            assert_eq!(decoded.info.has_alpha, src.color().has_alpha());
+            let opts = Options { max_alloc: 1024, ..Options::default() };
+            assert!(matches!(decode(&data, format, &opts), Err(Error::TooLarge { .. })));
         }
     }
 

@@ -2175,6 +2175,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "embed-resource",
+ "exr",
  "gif",
  "image",
  "jxl-oxide",
