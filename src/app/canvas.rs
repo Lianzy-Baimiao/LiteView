@@ -421,45 +421,68 @@ impl App {
         } else {
             false
         };
-        let block = Rect::from_center_size(rect.center(), vec2(440.0, 200.0));
-        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(block).layout(egui::Layout::top_down(egui::Align::Center)));
-        let (icon_rect, _) = c.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-        icons::paint(&c, icons::Icon::ImageOff, icon_rect, p.text_weak);
-        c.add_space(12.0);
-        c.label(egui::RichText::new(t.cannot_open).size(16.0).color(p.text));
-        c.add_space(4.0);
-        c.label(egui::RichText::new(reason).color(p.text_weak));
-        if let Error::TooLarge { width, height } = e
-            && *width > 0
-        {
-            c.label(egui::RichText::new(format!("{width} × {height}")).color(p.text_weak).size(12.0));
-        }
-        c.add_space(14.0);
+        let compact = rect.height() < 260.0;
+        let width = (rect.width() - 12.0).clamp(1.0, 520.0);
+        let height = (rect.height() - 8.0).clamp(1.0, if compact { 180.0 } else { 240.0 });
+        let block = Rect::from_center_size(rect.center(), vec2(width, height));
+        let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(block).layout(egui::Layout::top_down(egui::Align::Center)));
         let path = self.cur.as_ref().map(|c| c.path.clone());
-        if reduced && let Some(path) = &path {
-            self.reduced.controls(&mut c, path);
-        }
-        c.horizontal(|ui| {
+        egui::ScrollArea::vertical().id_salt(("image-error", &path)).max_height(height).auto_shrink([false, true]).show(&mut panel, |c| {
+            if !compact {
+                let (icon_rect, _) = c.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+                icons::paint(c, icons::Icon::ImageOff, icon_rect, p.text_weak);
+                c.add_space(12.0);
+            }
+            c.label(egui::RichText::new(t.cannot_open).size(16.0).color(p.text));
+            c.add_space(4.0);
+            c.label(egui::RichText::new(reason).color(p.text_weak));
+            if let Error::TooLarge { width, height } = e
+                && *width > 0
+            {
+                c.label(egui::RichText::new(format!("{width} × {height}")).color(p.text_weak).size(12.0));
+            }
+            c.add_space(if compact { 2.0 } else { 14.0 });
+            if reduced && let Some(path) = &path {
+                self.reduced.controls(c, path);
+            }
             let store = match e {
                 Error::MissingCodec(crate::decode::Kind::Heif) if cfg!(windows) => Some(STORE_HEIF),
                 Error::MissingCodec(crate::decode::Kind::Avif) if cfg!(windows) => Some(STORE_AV1),
                 Error::MissingCodec(crate::decode::Kind::Webm) if cfg!(windows) => Some(STORE_VP9),
                 _ => None,
             };
-            let width = if store.is_some() { 3.0 } else { 2.0 } * 104.0;
-            ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-            if let Some(url) = store
-                && widgets::accent_button(ui, t.get_from_store, false).clicked()
-            {
-                crate::platform::open_url(url);
+            let labels = [store.map(|_| t.get_from_store), crate::platform::has_open_with().then_some(t.open_other), Some(folder_label())];
+            let font = egui::TextStyle::Button.resolve(c.style());
+            let mut min_width = 0.0;
+            for label in labels.into_iter().flatten() {
+                if min_width > 0.0 {
+                    min_width += c.spacing().item_spacing.x;
+                }
+                let text = c.painter().layout_no_wrap(label.to_owned(), font.clone(), p.text);
+                min_width += (text.size().x + c.spacing().button_padding.x * 2.0).max(88.0);
             }
-            if let Some(path) = &path {
-                if crate::platform::has_open_with() && widgets::plain_button(ui, t.open_other).clicked() {
-                    crate::platform::open_with(path);
+            let actions = |ui: &mut egui::Ui| {
+                if let Some(url) = store
+                    && widgets::accent_button(ui, t.get_from_store, false).clicked()
+                {
+                    crate::platform::open_url(url);
                 }
-                if widgets::plain_button(ui, folder_label()).clicked() {
-                    crate::platform::show_in_folder(path);
+                if let Some(path) = &path {
+                    if crate::platform::has_open_with() && widgets::plain_button(ui, t.open_other).clicked() {
+                        crate::platform::open_with(path);
+                    }
+                    if widgets::plain_button(ui, folder_label()).clicked() {
+                        crate::platform::show_in_folder(path);
+                    }
                 }
+            };
+            if c.available_width() < min_width {
+                actions(c);
+            } else {
+                c.horizontal(|ui| {
+                    ui.add_space(((ui.available_width() - min_width) / 2.0).max(0.0));
+                    actions(ui);
+                });
             }
         });
     }

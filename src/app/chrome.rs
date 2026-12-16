@@ -46,7 +46,9 @@ impl App {
         let on_dock = self.docked && (self.dock_hover || self.dock_popup || self.dock_seen.is_some_and(|t| t.elapsed() < DOCK_GRACE));
         // 菜单这时还没画：`ctx.any_popup_open()` 算不上它（见 `popup_open`）
         let pinned = self.settings.toolbar_pinned && !(self.fullscreen && self.settings.hide_toolbar_fullscreen);
-        let show = self.cur.is_some() && !blocked && (pinned || near || on_dock || (self.bar_shown && super::popup_open(ctx)));
+        // 矮窗口里的错误页需要滚动。避免浮层盖住预览、安装解码器等操作，外置栏仍可用。
+        let covers_error = !self.docked && canvas.height() < 380.0 && self.cur.as_ref().is_some_and(|c| matches!(c.loaded, Some(Err(_))));
+        let show = self.cur.is_some() && !blocked && !covers_error && (pinned || near || on_dock || (self.bar_shown && super::popup_open(ctx)));
         self.bar_shown = show;
         // 固定工具栏时缩略图仍按悬停显示，避免整段浏览期间持续解码。
         self.thumbnail_strip_ui(ctx, show && (!pinned || near || on_dock));
@@ -519,6 +521,21 @@ mod tests {
             app.chrome(ui.ctx());
         });
         app.bar_shown
+    }
+
+    #[test]
+    fn a_short_error_page_keeps_its_buttons_reachable() {
+        let ctx = egui::Context::default();
+        let settings = Settings { toolbar_pinned: true, ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let error = crate::decode::Error::TooLarge { width: 24192, height: 32256 };
+        app.cur = Some(crate::app::Current { path: "a.png".into(), loaded: Some(Err(error)), preview: None, since: std::time::Instant::now(), clipboard: false });
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            app.canvas = Rect::from_min_size(egui::Pos2::ZERO, vec2(255.0, 150.0));
+            app.chrome(ui.ctx());
+        });
+        assert!(!app.bar_shown);
+        assert!(hover_bottom(&mut app, &ctx));
     }
 
     #[test]
