@@ -29,7 +29,7 @@ Edit in the same window: add text, draw an arrow and adjust the shape's handles.
 
 ### Redaction · box mosaic
 
-Use the brush or draw a rectangle. Adjust the strength of Mosaic, Blur or Smudge, or choose Solid and click the black swatch to change the color.
+Use the brush or draw a rectangle. Adjust the strength of Mosaic, Blur or Smudge, or choose Solid to cover an area with the primary color (initially black). Click the color swatch to pick a separate cover color. Select **Follow primary** to link the colors again.
 
 ![LiteView redaction: a box mosaic covering a fictional phone number and email](docs/images/store-v1.0.0/en-us-redaction.png)
 
@@ -41,13 +41,13 @@ Pause a GIF, step backward and forward one frame at a time, or export the curren
 
 ## Features
 
-- Viewing: browse a folder (hold to keep going), zoom with the wheel, lock zoom, go full screen or keep the window on top. Right-click and choose **Open file…** to open an image from another folder in the same window.
+- Viewing: browse a folder (hold to keep going), zoom with the wheel, lock zoom, go full screen or keep the window on top. In **Settings → Viewing**, reverse the scroll direction for zooming and browsing independently or keep the bottom toolbar visible. Right-click and choose **Open file…** to open an image from another folder in the same window.
 - The area around an image follows the theme by default. Choose **Settings → Viewing → Background → Custom…** and click the swatch to change its color. This does not change the image, its transparency checkerboard, or see-through borderless viewing.
 - In a floating borderless window on Windows, **Margin opacity** ranges from 0% (desktop shows through) to 100% (solid color). **Auto** restores the previous behavior. Decorated, maximized, full-screen and editing windows stay opaque. If you switched from a decorated window, restart once in borderless mode to enable desktop composition.
 - Windows: printing and borderless viewing. By default the borderless window follows the image. Select **Keep window size when borderless** in the right-click **Window** menu to keep the window steady when browsing or zooming. **Show outline when borderless** is a separate option.
 - Animation: GIF / APNG / animated WebP play automatically, with speed control, frame stepping and current-frame export; large animations beyond the cache are decoded on demand in the background. On Windows, transparent WebM stickers open once the system's VP9 Video Extensions are installed.
 - Formats: common bitmaps, SVG (redrawn at screen resolution when zoomed in, so it stays sharp), JPEG XL, embedded RAW previews, flattened PSD; HEIC / AVIF and others depend on system codec extensions on Windows. Not every file opens unconditionally.
-- Editing: crop, resize, rotate, shapes, text, brushes, undo / redo; animations are view-only.
+- Editing: crop with presets or custom ratios, straighten, resize, rotate, shapes, text, brushes, undo / redo; animations are view-only.
 - Redaction: mosaic, blur, smudge and solid color, by brush or box. Saving re-encodes the image and strips EXIF, thumbnails and other data that could reveal the original; overwriting asks first and writes atomically.
 - Offline at run time, no ads, no background service; MIT open source.
 
@@ -73,7 +73,7 @@ Pause a GIF, step backward and forward one frame at a time, or export the curren
 | Play or pause animation / previous or next frame | Space / , / . |
 | Image info / close the window | I / Esc or Ctrl+W (double-click can close it too, see Settings) |
 
-All shortcuts are listed in Settings → Shortcuts.
+The table shows the defaults. In **Settings → Shortcuts**, choose viewing or editing, click a shortcut and press the new key combination.
 
 ## Building from source
 
