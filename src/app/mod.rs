@@ -48,7 +48,7 @@ pub(crate) enum Notice {
     /// 编辑模式：保存完成
     EditSaved(Box<edit::SaveDone>),
     /// 编辑模式：要粘贴的图（剪贴板 / 拖进来的文件）
-    EditPaste(Box<image::RgbaImage>),
+    EditPaste(std::sync::Arc<image::RgbaImage>),
 }
 
 pub(crate) struct Current {
@@ -643,7 +643,7 @@ impl App {
                     }
                 }
                 Notice::EditSaved(done) => self.with_editor(|app, ed| app.edit_saved(ed, *done)),
-                Notice::EditPaste(img) => self.with_editor(|app, ed| app.edit_paste_image(ed, *img)),
+                Notice::EditPaste(img) => self.with_editor(|app, ed| app.edit_paste_image(ed, img)),
                 Notice::Saved(p) => {
                     self.thumbnails.invalidate(&p);
                     self.loader.forget(&p);

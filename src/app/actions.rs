@@ -8,6 +8,14 @@ use crate::save::{self, Format};
 use crate::settings::FitMode;
 use crate::viewer::view::{View, WHEEL_STEP, snap};
 
+/// 浮动选区只用原尺寸首帧，显示时自行处理显卡尺寸限制。
+fn paste_pixels(path: &std::path::Path, mut opts: crate::decode::Options) -> Option<Notice> {
+    opts.pyramid = false;
+    opts.anim_cache = 0;
+    let decoded = crate::decode::decode_file(path, &opts).ok()?;
+    Some(Notice::EditPaste(decoded.first_image().clone()))
+}
+
 impl App {
     /// 复制一张图到剪贴板（后台），完成后轻提示
     pub(crate) fn copy_rgba(&self, img: Arc<image::RgbaImage>) {
@@ -23,25 +31,20 @@ impl App {
     pub(crate) fn edit_paste(&mut self) {
         let opts = super::decode_options(&self.settings);
         self.spawn(move || {
-            let file = |p: &std::path::Path| crate::decode::decode_file(p, &opts).ok().map(|d| Notice::EditPaste(Box::new(d.first_image().as_ref().clone())));
-            Some(match crate::clipboard::get() {
-                crate::clipboard::Content::Image(img) => Notice::EditPaste(Box::new(img)),
-                crate::clipboard::Content::Files(files) => files.iter().find_map(|p| file(p)).unwrap_or(Notice::Toast(tr().nothing_to_paste.to_owned())),
-                crate::clipboard::Content::Path(p) => file(&p).unwrap_or(Notice::Toast(tr().nothing_to_paste.to_owned())),
-                crate::clipboard::Content::Nothing => Notice::Toast(tr().nothing_to_paste.to_owned()),
-            })
+            let notice = match crate::clipboard::get() {
+                crate::clipboard::Content::Image(img) => Some(Notice::EditPaste(Arc::new(img))),
+                crate::clipboard::Content::Files(files) => files.iter().find_map(|p| paste_pixels(p, opts)),
+                crate::clipboard::Content::Path(p) => paste_pixels(&p, opts),
+                crate::clipboard::Content::Nothing => None,
+            };
+            Some(notice.unwrap_or_else(|| Notice::Toast(tr().nothing_to_paste.to_owned())))
         });
     }
 
     /// 编辑时拖进来的图片文件 → 浮动选区
     pub(crate) fn paste_file(&mut self, p: std::path::PathBuf) {
         let opts = super::decode_options(&self.settings);
-        self.spawn(move || {
-            Some(match crate::decode::decode_file(&p, &opts) {
-                Ok(d) => Notice::EditPaste(Box::new(d.first_image().as_ref().clone())),
-                Err(_) => Notice::Toast(tr().cannot_open.to_owned()),
-            })
-        });
+        self.spawn(move || Some(paste_pixels(&p, opts).unwrap_or_else(|| Notice::Toast(tr().cannot_open.to_owned()))));
     }
 
     pub(crate) fn spawn(&self, f: impl FnOnce() -> Option<Notice> + Send + 'static) {
@@ -333,6 +336,29 @@ fn save_as_meta(info: &crate::decode::Info, keep_exif: bool) -> save::Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_files_use_the_first_frame_without_detaching_the_canvas_on_cancel() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(image::RgbaImage::new(512, 512), "PNG"));
+        app.enter_edit(crate::app::edit::Tool::Select);
+        let mut ed = app.editor.take().unwrap();
+        let original = ed.doc.image.clone();
+        for name in ["poster.png", "animation.png", "animation.webp", "animation.jxl"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+            let expected = crate::decode::decode_file(&path, &Default::default()).unwrap();
+            let Some(Notice::EditPaste(image)) = paste_pixels(&path, Default::default()) else { panic!("{name}") };
+            assert_eq!(&image, expected.first_image(), "{name}");
+            app.edit_paste_image(&mut ed, image.clone());
+            assert!(Arc::ptr_eq(&ed.floating.as_ref().unwrap().image, &image));
+            app.edit_undo(&mut ed);
+            assert!(ed.floating.is_none());
+            assert!(Arc::ptr_eq(&ed.doc.image, &original));
+            assert!(!ed.doc.modified());
+        }
+    }
 
     #[test]
     fn streamed_animation_copy_reuses_the_displayed_frame_and_follows_the_requested_index() {

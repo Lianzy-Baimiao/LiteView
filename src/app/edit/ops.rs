@@ -88,7 +88,9 @@ impl App {
 
     /// 撤销拿起 / 粘贴：恢复原样
     fn drop_floating(&mut self, ed: &mut Editor) {
-        if let Some(f) = ed.floating.take() {
+        if let Some(f) = ed.floating.take()
+            && !f.saved.is_empty()
+        {
             let d = f.saved.restore(ed.doc.image_mut());
             ed.doc.mark(d);
         }
@@ -178,13 +180,13 @@ impl App {
     }
 
     /// 粘贴（剪贴板 / 拖进来的图）：放成浮动选区；比画布大时先问要不要扩大画布
-    pub(crate) fn edit_paste_image(&mut self, ed: &mut Editor, img: RgbaImage) {
+    pub(crate) fn edit_paste_image(&mut self, ed: &mut Editor, img: Arc<RgbaImage>) {
         self.edit_finalize(ed);
         if img.width() > ed.doc.width() || img.height() > ed.doc.height() {
-            self.dialog = Some(Dialog::ExpandCanvas { image: Arc::new(img) });
+            self.dialog = Some(Dialog::ExpandCanvas { image: img });
             return;
         }
-        self.place_floating(ed, Arc::new(img), false);
+        self.place_floating(ed, img, false);
     }
 
     /// 放下粘贴的图：at_origin 时放在左上角，否则放在看得见的区域中间
