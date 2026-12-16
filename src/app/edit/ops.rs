@@ -136,13 +136,13 @@ impl App {
     pub(crate) fn edit_copy(&mut self, ed: &mut Editor) {
         self.commit_shape(ed);
         self.commit_text(ed);
-        let img: RgbaImage = if let Some(f) = &ed.floating {
-            (*float_pixels(f)).clone()
+        let img = if let Some(f) = &ed.floating {
+            float_pixels(f)
         } else if let Some(r) = ed.sel {
-            ops::extract(&ed.doc.image, r)
+            Arc::new(ops::extract(&ed.doc.image, r))
         } else {
             ed.copied_rev = Some(ed.doc.rev);
-            (*ed.doc.image).clone()
+            ed.doc.image.clone()
         };
         self.copy_rgba(img);
     }
@@ -150,7 +150,7 @@ impl App {
     /// 整张图复制到剪贴板（「复制到剪贴板并退出」）
     pub(crate) fn edit_copy_all(&mut self, ed: &mut Editor) {
         ed.copied_rev = Some(ed.doc.rev);
-        self.copy_rgba((*ed.doc.image).clone());
+        self.copy_rgba(ed.doc.image.clone());
     }
 
     pub(crate) fn edit_cut(&mut self, ed: &mut Editor) {

@@ -77,24 +77,31 @@ impl App {
             self.open_dialog(ui.ctx());
         }
         ui.separator();
-        // 动图只看，不能编辑、打码
-        let editable = has_img && !self.is_animated();
-        let edit = ui.add_enabled(editable, egui::Button::new(t.edit).shortcut_text(self.settings.shortcuts.view(Action::Edit)));
-        if has_img && !editable {
-            edit.clone().on_disabled_hover_text(t.anim_no_edit);
-        }
-        if edit.clicked() {
-            ui.close();
-            self.enter_edit(super::edit::Tool::Select);
-        }
-        if item(ui, t.mosaic, self.settings.shortcuts.view(Action::Redact), editable) {
-            ui.close();
-            self.enter_edit(super::edit::Tool::Redact);
-        }
-        ui.separator();
-        if item(ui, t.copy_image, self.settings.shortcuts.view(Action::Copy), has_img) {
-            self.copy_image();
-            ui.close();
+        let copy = self.settings.shortcuts.view(Action::Copy);
+        if self.is_animated() {
+            let (file_key, frame_key) = if self.copy_defaults_to_file() { (copy, String::new()) } else { (String::new(), copy) };
+            if item(ui, t.copy_animation, file_key, has_file) {
+                self.copy_animation_file();
+                ui.close();
+            }
+            if item(ui, t.copy_frame, frame_key, true) {
+                self.copy_frame();
+                ui.close();
+            }
+        } else {
+            if item(ui, t.edit, self.settings.shortcuts.view(Action::Edit), has_img) {
+                ui.close();
+                self.enter_edit(super::edit::Tool::Select);
+            }
+            if item(ui, t.mosaic, self.settings.shortcuts.view(Action::Redact), has_img) {
+                ui.close();
+                self.enter_edit(super::edit::Tool::Redact);
+            }
+            ui.separator();
+            if item(ui, t.copy_image, copy, has_img) {
+                self.copy_image();
+                ui.close();
+            }
         }
         let save_label = if self.is_animated() { t.export_frame } else { t.save_as };
         if item(ui, save_label, self.settings.shortcuts.view(Action::SaveAs), has_img) {

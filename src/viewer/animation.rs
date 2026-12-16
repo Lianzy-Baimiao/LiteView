@@ -213,6 +213,11 @@ impl AnimationFrames {
         *self.alpha[*index].get_or_insert_with(|| crate::decode::has_translucent_pixels(image))
     }
 
+    /// 复制、导出和打印可直接持有已显示的帧，避免从头解码到同一帧。
+    pub(crate) fn snapshot(&self, index: usize) -> Option<Arc<RgbaImage>> {
+        (self.displayed.0 == index).then(|| self.displayed.1.clone())
+    }
+
     pub fn displayed(&self) -> (usize, &RgbaImage) {
         (self.displayed.0, &self.displayed.1)
     }

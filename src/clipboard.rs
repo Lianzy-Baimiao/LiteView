@@ -1,11 +1,11 @@
 //! 剪贴板（arboard）。Windows 上复制静态图片会同时放 PNG 和位图（CF_DIBV5）两种格式：
 //! 透明通道不丢，微信、QQ、Word、浏览器都能粘贴。
-//! GIF 动图复制原文件（Windows：CF_HDROP），保留全部帧、帧延时与循环次数。
+//! 动图复制原文件（Windows：CF_HDROP），保留全部帧、帧延时与循环次数。
 //! Linux X11 上剪贴板内容要由持有它的对象一直提供，所以用一个常驻线程拿着 Clipboard。
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use image::RgbaImage;
 
@@ -17,7 +17,7 @@ pub enum Content {
 }
 
 enum Req {
-    SetImage(RgbaImage, Sender<Result<(), String>>),
+    SetImage(Arc<RgbaImage>, Sender<Result<(), String>>),
     SetFile(PathBuf, Sender<Result<(), String>>),
     Get(Sender<Content>),
 }
@@ -39,7 +39,7 @@ fn worker() -> &'static Mutex<Sender<Req>> {
                             let r = match &mut cb {
                                 Some(cb) => {
                                     let (w, h) = img.dimensions();
-                                    let data = arboard::ImageData { width: w as usize, height: h as usize, bytes: img.into_raw().into() };
+                                    let data = arboard::ImageData { width: w as usize, height: h as usize, bytes: img.as_raw().as_slice().into() };
                                     cb.set_image(data).map_err(|e| e.to_string())
                                 }
                                 None => Err("clipboard unavailable".into()),
@@ -89,9 +89,9 @@ fn read(cb: &mut arboard::Clipboard) -> Content {
 }
 
 /// 复制图片（阻塞到写完；在后台线程调用）
-pub fn set_image(img: RgbaImage) -> Result<(), String> {
+pub fn set_image(img: impl Into<Arc<RgbaImage>>) -> Result<(), String> {
     let (tx, rx) = channel();
-    worker().lock().map_err(|e| e.to_string())?.send(Req::SetImage(img, tx)).map_err(|e| e.to_string())?;
+    worker().lock().map_err(|e| e.to_string())?.send(Req::SetImage(img.into(), tx)).map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
 }
 

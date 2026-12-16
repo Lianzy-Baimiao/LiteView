@@ -178,7 +178,8 @@ impl App {
         }
         let size = self.view.shown_size(shown.width, shown.height);
         let px = [size.x as u32, size.y as u32];
-        let d = self.new_print(Source::View { index }, path, px, self.view.xf, frame, Bg::Idle);
+        let pixels = self.animation_snapshot(index).map_or(Bg::Idle, |img| Bg::Done(Ok(img)));
+        let d = self.new_print(Source::View { index }, path, px, self.view.xf, frame, pixels);
         self.print = Some(Box::new(d));
     }
 

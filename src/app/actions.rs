@@ -10,7 +10,7 @@ use crate::viewer::view::{View, WHEEL_STEP, snap};
 
 impl App {
     /// 复制一张图到剪贴板（后台），完成后轻提示
-    pub(crate) fn copy_rgba(&self, img: image::RgbaImage) {
+    pub(crate) fn copy_rgba(&self, img: Arc<image::RgbaImage>) {
         self.spawn(move || {
             Some(Notice::Toast(match crate::clipboard::set_image(img) {
                 Ok(()) => tr().copied.to_owned(),
@@ -70,6 +70,35 @@ impl App {
         Some((self.decoded()?.clone(), self.play.as_ref().map_or(0, |p| p.index), self.view.xf))
     }
 
+    pub(crate) fn animation_snapshot(&self, index: usize) -> Option<Arc<image::RgbaImage>> {
+        match &self.tex {
+            super::Tex::Anim { frames, .. } => frames.snapshot(index),
+            _ => None,
+        }
+    }
+
+    /// 先固定调用时的像素。播放尚未追上进度条时，在后台解出请求的帧。
+    fn spawn_with_pixels(
+        &self,
+        decoded: Arc<crate::decode::Decoded>,
+        index: usize,
+        xf: crate::viewer::view::Transform,
+        action: impl FnOnce(Arc<image::RgbaImage>) -> Option<Notice> + Send + 'static,
+    ) {
+        let snapshot = self.animation_snapshot(index);
+        self.spawn(move || {
+            let img = match snapshot.map_or_else(|| decoded.content.image_at(index), Ok) {
+                Ok(img) if xf.is_identity() => img,
+                Ok(img) => Arc::new(save::apply_transform(&img, xf)),
+                Err(e) => {
+                    log::warn!("取动图帧失败：{e:?}");
+                    return Some(Notice::Toast(tr().err_corrupt.to_owned()));
+                }
+            };
+            action(img)
+        });
+    }
+
     /// 只显示着缩略图：先解码原图，到了再做这件事；返回 true = 已推迟
     fn defer_until_full(&mut self, action: PendingAction) -> bool {
         if self.decoded().is_some() || self.cur.as_ref().is_none_or(|c| c.preview.is_none()) {
@@ -84,29 +113,33 @@ impl App {
         if self.defer_until_full(PendingAction::Copy) {
             return;
         }
-        let Some((decoded, index, xf)) = self.displayed_image() else { return };
-        // GIF 动图复制原文件；暂停、逐帧、旋转都只是查看状态，不应把复制结果变成一张截图。
-        if decoded.info.format == "GIF"
-            && decoded.is_animated()
-            && let Some(cur) = self.cur.as_ref().filter(|c| !c.clipboard)
-        {
-            let path = cur.path.clone();
-            self.spawn(move || {
-                Some(Notice::Toast(match crate::clipboard::set_file(path) {
-                    Ok(()) => tr().copied.to_owned(),
-                    Err(e) => fill(tr().failed, &[&e]),
-                }))
-            });
-            return;
+        if self.copy_defaults_to_file() {
+            self.copy_animation_file();
+        } else {
+            self.copy_frame();
         }
+    }
+
+    pub(crate) fn copy_defaults_to_file(&self) -> bool {
+        self.decoded().is_some_and(|d| d.is_animated() && d.info.format == "GIF")
+            && self.cur.as_ref().is_some_and(|c| !c.clipboard)
+    }
+
+    /// 动图原文件保留全部帧、时间线和循环信息。查看时的旋转只作用于复制当前帧。
+    pub(crate) fn copy_animation_file(&self) {
+        let Some(cur) = self.cur.as_ref().filter(|c| !c.clipboard) else { return };
+        let path = cur.path.clone();
         self.spawn(move || {
-            let img = match decoded.content.image_at(index) {
-                Ok(img) => save::apply_transform(&img, xf),
-                Err(e) => {
-                    log::warn!("取动图帧失败：{e:?}");
-                    return Some(Notice::Toast(tr().err_corrupt.to_owned()));
-                }
-            };
+            Some(Notice::Toast(match crate::clipboard::set_file(path) {
+                Ok(()) => tr().copied.to_owned(),
+                Err(e) => fill(tr().failed, &[&e]),
+            }))
+        });
+    }
+
+    pub(crate) fn copy_frame(&self) {
+        let Some((decoded, index, xf)) = self.displayed_image() else { return };
+        self.spawn_with_pixels(decoded, index, xf, move |img| {
             Some(Notice::Toast(match crate::clipboard::set_image(img) {
                 Ok(()) => tr().copied.to_owned(),
                 Err(e) => fill(tr().failed, &[&e]),
@@ -189,15 +222,7 @@ impl App {
         let q = if fmt == Format::WebP { self.settings.webp_quality } else { self.settings.jpeg_quality };
         let webp_lossless = self.settings.webp_lossless;
         let meta = save_as_meta(&decoded.info, self.settings.keep_metadata);
-        self.spawn(move || {
-            let img = match decoded.content.image_at(index) {
-                Ok(img) if xf.is_identity() => img,
-                Ok(img) => Arc::new(save::apply_transform(&img, xf)),
-                Err(e) => {
-                    log::warn!("取动图帧失败：{e:?}");
-                    return Some(Notice::Toast(tr().err_corrupt.to_owned()));
-                }
-            };
+        self.spawn_with_pixels(decoded, index, xf, move |img| {
             Some(match save::write_with_mode(&dest, &img, fmt, q, &meta, webp_lossless) {
                 Ok(()) => Notice::Saved(dest),
                 Err(e) => Notice::Toast(fill(tr().failed, &[&e])),
@@ -211,15 +236,7 @@ impl App {
             return;
         }
         let Some((decoded, index, xf)) = self.displayed_image() else { return };
-        self.spawn(move || {
-            let img = match decoded.content.image_at(index) {
-                Ok(img) if xf.is_identity() => img,
-                Ok(img) => Arc::new(save::apply_transform(&img, xf)),
-                Err(e) => {
-                    log::warn!("取动图帧失败：{e:?}");
-                    return Some(Notice::Toast(tr().err_corrupt.to_owned()));
-                }
-            };
+        self.spawn_with_pixels(decoded, index, xf, move |img| {
             let dir = crate::settings::config_dir();
             let _ = std::fs::create_dir_all(&dir);
             let opaque = img.pixels().all(|p| p.0[3] == 255);
@@ -316,6 +333,32 @@ fn save_as_meta(info: &crate::decode::Info, keep_exif: bool) -> save::Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_animation_copy_reuses_the_displayed_frame_and_follows_the_requested_index() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, anim_autoplay: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let data = include_bytes!("../../tests/fixtures/animation.webp");
+        let opts = crate::decode::Options { anim_cache: 1, ..Default::default() };
+        let decoded = Arc::new(crate::decode::decode_bytes(data, "webp", &opts).unwrap());
+        app.cur = Some(crate::app::Current { path: "test.webp".into(), loaded: None, preview: None, since: std::time::Instant::now(), clipboard: false });
+        app.on_loaded(Ok(decoded.clone()));
+        assert!(!app.copy_defaults_to_file());
+        let current = app.animation_snapshot(0).unwrap();
+        assert!(app.animation_snapshot(3).is_none());
+        let capture = |index, xf| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.spawn_with_pixels(decoded.clone(), index, xf, move |img| {
+                tx.send(img).unwrap();
+                None
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap()
+        };
+        assert!(Arc::ptr_eq(&current, &capture(0, Default::default())));
+        let xf = save::transform_of(6);
+        assert_eq!(*capture(3, xf), save::apply_transform(&decoded.content.image_at(3).unwrap(), xf));
+    }
 
     /// Uses the real copy action and system clipboard; run explicitly on a desktop.
     #[cfg(windows)]

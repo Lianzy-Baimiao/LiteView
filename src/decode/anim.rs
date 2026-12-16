@@ -96,23 +96,24 @@ fn collect(frames: image::Frames<'_>, w: u32, h: u32, format: ImageFormat, plays
     let working = opts.check_working(w, h, 20)?;
     let cache = opts.anim_cache.min((opts.max_alloc - working) as usize);
     let mut out: Vec<Frame> = Vec::new();
-    let (mut bytes, mut truncated) = (0usize, false);
-    for f in frames {
+    // 帧已合成为完整画布。达到预算就停，避免先解出一整帧再丢弃。
+    let size = w as usize * h as usize * 4;
+    let limit = (cache / size).max(1);
+    for f in frames.take(limit) {
         let f = match f {
             Ok(f) => f,
             Err(e) if out.is_empty() => return Err(img_error(e)),
             // 后面的帧坏了：显示前面能解出来的
             Err(_) => break,
         };
-        let size = w as usize * h as usize * 4;
-        if !out.is_empty() && bytes + size > cache {
-            truncated = true;
-            break;
-        }
-        bytes += size;
         let delay = delay_of(f.delay());
         out.push(Frame { image: Arc::new(f.into_buffer()), delay });
     }
+    let timeline = if out.len() == limit {
+        super::timing::frame_delays(data, format).filter(|all| all.len() > out.len())
+    } else {
+        None
+    };
     if out.is_empty() {
         return Err(Error::Corrupt("no frames".into()));
     }
@@ -122,19 +123,15 @@ fn collect(frames: image::Frames<'_>, w: u32, h: u32, format: ImageFormat, plays
         _ => "WebP",
     };
     let info = Info { format: name, width: w, height: h, bits: 8, channels: 4, has_alpha: true, translucent: true, file_size: 0, jpeg_quality: None, exif: None, icc: None };
-    let content = if out.len() == 1 && !truncated {
+    let content = if out.len() == 1 && timeline.is_none() {
         let image = out.pop().expect("one frame").image;
         Content::Still { image, levels: Vec::new() }
     } else {
         let mut delays: Vec<_> = out.iter().map(|f| f.delay).collect();
-        let source = if truncated {
-            super::timing::frame_delays(data, format).filter(|all| all.len() > out.len()).map(|all| {
-                delays.extend_from_slice(&all[out.len()..]);
-                Arc::new(super::AnimSource { data: data.into(), format: super::AnimFormat::Raster(format), options: *opts })
-            })
-        } else {
-            None
-        };
+        let source = timeline.map(|all| {
+            delays.extend_from_slice(&all[out.len()..]);
+            Arc::new(super::AnimSource { data: data.into(), format: super::AnimFormat::Raster(format), options: *opts })
+        });
         Content::Animation { frames: out, delays, plays, source }
     };
     Ok(Decoded { info, content })
@@ -212,6 +209,21 @@ mod tests {
     fn single_frame_gif_is_still() {
         let d = super::super::decode_bytes(&make_gif(None, 1, 0), "gif", &Options::default()).unwrap();
         assert!(!d.is_animated());
+    }
+
+    #[test]
+    fn cache_boundary_does_not_decode_an_extra_frame() {
+        let opts = Options { anim_cache: 48, ..Default::default() };
+        for count in [1, 3] {
+            let data = make_gif(None, count, 40);
+            let frames = image::Frames::new(Box::new((0..count).map(|i| {
+                assert_eq!(i, 0, "only the first frame fits");
+                Ok(image::Frame::new(RgbaImage::new(4, 3)))
+            })));
+            let decoded = collect(frames, 4, 3, ImageFormat::Gif, None, &opts, &data).unwrap();
+            assert_eq!(decoded.is_animated(), count > 1);
+            assert_eq!(decoded.content.frame_count(), count);
+        }
     }
 
     #[test]

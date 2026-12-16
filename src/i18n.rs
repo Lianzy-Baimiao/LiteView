@@ -91,6 +91,8 @@ strings! {
     // 右键菜单
     open_file: "打开文件…", "Open file…";
     copy_image: "复制图片", "Copy image";
+    copy_animation: "复制动图原文件", "Copy animation file";
+    copy_frame: "复制当前帧", "Copy current frame";
     copy_path: "复制文件路径", "Copy file path";
     save_as: "另存为…", "Save as…";
     export_frame: "导出当前帧…", "Export current frame…";
