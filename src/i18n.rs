@@ -126,6 +126,9 @@ strings! {
     err_codec_vp9: "需要从微软商店安装「VP9 视频扩展」", "Install “VP9 Video Extensions” from the Microsoft Store";
     err_denied: "没有访问权限", "Access denied";
     err_not_found: "文件已被删除或移动", "The file was deleted or moved";
+    reduced_load: "加载缩小预览", "Load reduced preview";
+    reduced_label: "只读预览", "Read-only preview";
+    reduced_failed: "无法生成缩小预览", "Reduced preview unavailable";
     err_too_large: "图片过大", "The image is too large";
     open_other: "用其它程序打开", "Open with another app";
     get_from_store: "去微软商店安装", "Get it from the Microsoft Store";

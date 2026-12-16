@@ -464,6 +464,8 @@ fn is_apng(data: &[u8]) -> bool {
 
 /// JPEG 开头那些段（SOS 之前）里和方向有关的位置
 struct JpegHead {
+    #[cfg(windows)]
+    baseline_components: Option<u8>,
     /// 第一个 APP1 Exif 段：(段开头 0xFF 的位置, 段长度字段的值)
     exif: Option<(usize, usize)>,
     /// 没有 Exif 段时插在这里：SOI 后面，有 JFIF（APP0）时在它后面
@@ -477,7 +479,13 @@ fn jpeg_head(data: &[u8]) -> Option<JpegHead> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
-    let mut head = JpegHead { exif: None, insert_at: 2, mpf_before_exif: false };
+    let mut head = JpegHead {
+        #[cfg(windows)]
+        baseline_components: None,
+        exif: None,
+        insert_at: 2,
+        mpf_before_exif: false,
+    };
     let mut i = 2;
     loop {
         if *data.get(i)? != 0xFF {
@@ -490,7 +498,13 @@ fn jpeg_head(data: &[u8]) -> Option<JpegHead> {
                 i += 1;
                 continue;
             }
-            0xDA => return Some(head),
+            0xDA => {
+                #[cfg(windows)]
+                if head.baseline_components != data.get(i + 4).copied() {
+                    head.baseline_components = None;
+                }
+                return Some(head);
+            }
             // 这些标记后面没有长度，不该出现在 SOS 之前
             0x01 | 0xD0..=0xD9 | 0x00 => return None,
             _ => {}
@@ -500,6 +514,13 @@ fn jpeg_head(data: &[u8]) -> Option<JpegHead> {
             return None;
         }
         let body = &data[i + 4..i + 2 + len];
+        #[cfg(windows)]
+        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            head.baseline_components = match body {
+                [8, _, _, _, _, count, ..] if marker == 0xC0 => Some(*count),
+                _ => None,
+            };
+        }
         if marker == 0xE0 && i == head.insert_at {
             head.insert_at = i + 2 + len;
         }
@@ -652,6 +673,12 @@ fn jpeg_tiff<'a>(data: &'a [u8], head: &JpegHead) -> Option<(Tiff<'a>, usize)> {
     let (seg, len) = head.exif?;
     let start = seg + 10;
     Some((Tiff::parse(&data[start..seg + 2 + len])?, start))
+}
+
+/// 仅基线 JPEG 且首个扫描包含全部分量，避免渐进式解码器缓存整幅系数。
+#[cfg(windows)]
+pub(crate) fn baseline_jpeg(data: &[u8]) -> bool {
+    jpeg_head(data).is_some_and(|head| matches!(head.baseline_components, Some(1 | 3)))
 }
 
 /// JPEG 的方向值（解码时只认 IFD0 里一个 SHORT，与 image 一样）

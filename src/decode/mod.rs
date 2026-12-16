@@ -5,6 +5,7 @@
 mod anim;
 pub mod extra;
 mod jpeg_quality;
+pub(crate) mod reduced;
 mod raster;
 mod tiff_meta;
 #[cfg(test)]

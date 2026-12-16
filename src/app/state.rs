@@ -40,6 +40,7 @@ impl App {
 
     /// 显示 folder 的当前项；解码完成前继续显示旧图
     pub(crate) fn show_current(&mut self) {
+        self.reduced.reset();
         self.thumbnails.set_allowed(false);
         let Some(path) = self.folder.current().map(PathBuf::from) else {
             self.cur = None;
@@ -263,6 +264,7 @@ impl App {
 
     /// 重新解码当前图（文件被修改、保存之后）
     pub(crate) fn reload_current(&mut self) {
+        self.reduced.reset();
         let Some(c) = &mut self.cur else { return };
         let path = c.path.clone();
         self.loader.forget(&path);
@@ -361,6 +363,7 @@ impl App {
 
     /// 粘贴的图片（没有源文件）
     pub(crate) fn show_pasted(&mut self, d: Decoded) {
+        self.reduced.reset();
         if self.needs_rotation_prompt() {
             self.view.xf = Default::default();
         }

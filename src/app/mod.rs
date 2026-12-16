@@ -15,6 +15,7 @@ pub(crate) mod info;
 mod input;
 mod menu;
 mod pacing;
+mod reduced;
 #[cfg(windows)]
 mod print_ui;
 mod settings_ui;
@@ -120,6 +121,7 @@ pub struct App {
     pub(crate) loader: Loader,
     pub(crate) thumbnails: crate::viewer::thumbnails::Thumbnails,
     pub(crate) thumbnail_ui: thumbnails::StripState,
+    reduced: reduced::Preview,
     pub(crate) folder: Folder,
     pub(crate) cur: Option<Current>,
     pub(crate) view: View,
@@ -474,6 +476,7 @@ impl App {
             settings,
             loader,
             thumbnails: Default::default(),
+            reduced: Default::default(),
             thumbnail_ui: Default::default(),
             folder: Folder::empty(),
             cur: None,
@@ -845,6 +848,7 @@ impl App {
             self.thumbnails.hide(&ctx);
         }
         self.thumbnails.poll(&ctx);
+        self.reduced.poll(&ctx);
         if self.editor.is_some() {
             self.edit_frame(ui);
         } else {

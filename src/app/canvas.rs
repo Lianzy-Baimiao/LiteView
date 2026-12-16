@@ -410,6 +410,17 @@ impl App {
             Error::NotFound => t.err_not_found,
             Error::TooLarge { .. } => t.err_too_large,
         };
+        let reduced = if let Error::TooLarge { width, height } = *e
+            && let Some(cur) = &self.cur
+            && crate::decode::reduced::supports(&cur.path, width, height)
+        {
+            if self.reduced.paint(ui, rect, width, height) {
+                return;
+            }
+            true
+        } else {
+            false
+        };
         let block = Rect::from_center_size(rect.center(), vec2(440.0, 200.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(block).layout(egui::Layout::top_down(egui::Align::Center)));
         let (icon_rect, _) = c.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
@@ -425,6 +436,9 @@ impl App {
         }
         c.add_space(14.0);
         let path = self.cur.as_ref().map(|c| c.path.clone());
+        if reduced && let Some(path) = &path {
+            self.reduced.controls(&mut c, path);
+        }
         c.horizontal(|ui| {
             let store = match e {
                 Error::MissingCodec(crate::decode::Kind::Heif) if cfg!(windows) => Some(STORE_HEIF),

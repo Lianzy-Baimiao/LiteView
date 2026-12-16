@@ -26,7 +26,7 @@ pub fn decode_file(path: &Path, bounds: [u32; 2]) -> Result<RgbaImage, Error> {
     decode_bytes(&data, &ext, bounds, &opts)
 }
 
-fn read_source(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+pub(super) fn read_source(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
     let file = std::fs::File::open(path).map_err(super::io_error)?;
     let size = file.metadata().map_err(super::io_error)?.len();
     if size > limit {
