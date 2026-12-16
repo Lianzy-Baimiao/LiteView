@@ -3,7 +3,7 @@
 //! 每一级在第一次用到时才上传。切到预读的图时先显示缩略图，原图解完后换上。
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Color32, ColorImage, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions, pos2};
 use image::RgbaImage;
@@ -86,6 +86,36 @@ pub fn exact_fits(tw: u32, th: u32, max_side: u32) -> bool {
     tw <= max_side && th <= max_side && u64::from(tw) * u64::from(th) <= 40_000_000
 }
 
+/// 小图沿用整张纹理。大图只生成视口内的结果，采样仍按整张图的尺寸计算。
+pub(crate) fn exact_visible(rect: Rect, clip: Rect, xf: Transform, [w, h]: [u32; 2], max: u32) -> IRect {
+    let full = IRect::full(w, h);
+    if full.area() > 16 * 1024 * 1024 || w > max || h > max {
+        visible_pixels(rect, clip, xf, w, h)
+    } else {
+        full
+    }
+}
+
+/// 四周多算一圈，轻微平移时可以复用。
+pub(crate) fn exact_area(visible: IRect, [w, h]: [u32; 2], max: u32) -> Option<IRect> {
+    if visible.is_empty() {
+        return None;
+    }
+    let padding = 256.min(max.saturating_sub(visible.width().max(visible.height())) / 2);
+    let area = IRect::new(
+        visible.x0.saturating_sub(padding),
+        visible.y0.saturating_sub(padding),
+        (visible.x1 + padding).min(w),
+        (visible.y1 + padding).min(h),
+    );
+    exact_fits(area.width(), area.height(), max).then_some(area)
+}
+
+pub(crate) fn normalized_area(area: IRect, [w, h]: [u32; 2]) -> [f32; 4] {
+    let (w, h) = (w as f32, h as f32);
+    [area.x0 as f32 / w, area.y0 as f32 / h, area.x1 as f32 / w, area.y1 as f32 / h]
+}
+
 impl StillTextures {
     pub fn new(name: &str, image: Arc<RgbaImage>, smaller: &[Arc<RgbaImage>]) -> Self {
         let mut t = Self { name: name.to_owned(), size: image.dimensions(), levels: Vec::new(), exact: None, pending: None };
@@ -113,39 +143,31 @@ impl StillTextures {
     /// 缩小显示：缩放停下后在后台按准确尺寸高质量缩小，完成后 1:1 显示；没有时返回 false
     fn paint_exact(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect, zoom: f32, xf: Transform, settled: bool) -> bool {
         let (tw, th) = exact_size(self.size.0, self.size.1, zoom);
-        let full = IRect::full(tw, th);
+        let size = [tw, th];
         let (dw, dh) = if xf.rotation % 2 == 1 { (th, tw) } else { (tw, th) };
         let r = Rect::from_min_size(rect.min, egui::vec2(dw as f32, dh as f32) / ctx.pixels_per_point());
         let max = ctx.input(|i| i.max_texture_side) as u32;
-        let visible = if full.area() > 16 * 1024 * 1024 || tw > max || th > max {
-            visible_pixels(r, painter.clip_rect(), xf, tw, th)
-        } else {
-            full
-        };
+        let visible = exact_visible(r, painter.clip_rect(), xf, size, max);
         if visible.is_empty() {
             return false;
         }
-        let covers = |size, area: IRect| size == [tw, th] && area.intersect(&visible) == visible;
-        if let Some(job) = &self.pending && let Ok(img) = job.rx.try_recv() {
-            if covers(job.size, job.area) {
-                let tex = ctx.load_texture(format!("{}-exact", self.name), img, TextureOptions::NEAREST);
-                self.exact = Some(Exact { zoom, tex, size: job.size, area: job.area });
+        let covers = |dims, area: IRect| dims == size && area.intersect(&visible) == visible;
+        if let Some(job) = &self.pending {
+            match job.rx.try_recv() {
+                Ok(img) => {
+                    if covers(job.size, job.area) {
+                        let tex = ctx.load_texture(format!("{}-exact", self.name), img, TextureOptions::NEAREST);
+                        self.exact = Some(Exact { zoom, tex, size, area: job.area });
+                    }
+                    self.pending = None;
+                }
+                Err(TryRecvError::Disconnected) => self.pending = None,
+                Err(TryRecvError::Empty) => {}
             }
-            self.pending = None;
         }
         let ready = self.exact.as_ref().filter(|e| covers(e.size, e.area));
         if ready.is_none() && settled && self.pending.is_none() && !self.levels.is_empty() {
-            // 多算一圈，轻微平移直接复用。整张图的采样坐标不变，输出只分配这一区域。
-            let padding = 256.min(max.saturating_sub(visible.width().max(visible.height())) / 2);
-            let area = IRect::new(
-                visible.x0.saturating_sub(padding),
-                visible.y0.saturating_sub(padding),
-                (visible.x1 + padding).min(tw),
-                (visible.y1 + padding).min(th),
-            );
-            if !exact_fits(area.width(), area.height(), max) {
-                return false;
-            }
+            let Some(area) = exact_area(visible, size, max) else { return false };
             let sizes: Vec<_> = self.levels.iter().map(|l| l.image.dimensions()).collect();
             let src = self.levels[exact_source(&sizes, tw, th)].image.clone();
             let (tx, rx) = channel();
@@ -154,12 +176,10 @@ impl StillTextures {
                 let _ = tx.send(resample_area(&src, tw, th, area));
                 ctx2.request_repaint();
             });
-            self.pending = Some(Pending { size: [tw, th], area, rx });
+            self.pending = Some(Pending { size, area, rx });
         }
         let Some(e) = ready else { return false };
-        let a = e.area;
-        let (w, h) = (tw as f32, th as f32);
-        let src = [a.x0 as f32 / w, a.y0 as f32 / h, a.x1 as f32 / w, a.y1 as f32 / h];
+        let src = normalized_area(e.area, size);
         quad(painter, e.tex.id(), r, xf, src, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
         true
     }
@@ -189,7 +209,7 @@ impl StillTextures {
     pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect, zoom: f32, xf: Transform, nearest_above: f32, settled: bool) {
         if zoom >= 0.999 {
             // 只丢掉已完成的过期结果，运行中的任务仍占一个名额。
-            if self.pending.as_ref().is_some_and(|job| job.rx.try_recv().is_ok()) {
+            if self.pending.as_ref().is_some_and(|job| !matches!(job.rx.try_recv(), Err(TryRecvError::Empty))) {
                 self.pending = None;
             }
             if self.exact.as_ref().is_some_and(|e| !e.complete()) {

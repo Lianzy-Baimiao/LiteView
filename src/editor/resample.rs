@@ -97,14 +97,10 @@ impl Axis {
 
     /// 源像素 [a, b) 变了时受影响的输出像素范围
     pub fn affected(&self, a: u32, b: u32) -> (u32, u32) {
-        let hits: Vec<u32> = (0..self.len()).filter(|&i| {
-            let (l, r) = self.span(i);
-            l < b && a < r
-        }).collect();
-        match (hits.first(), hits.last()) {
-            (Some(&f), Some(&l)) => (f, l + 1),
-            _ => (0, 0),
-        }
+        // 采样窗口的左右边界均单调递增。画笔移动时只查两个端点，不逐像素分配命中列表。
+        let start = self.taps.partition_point(|(left, weights)| *left + weights.len() as u32 <= a);
+        let end = self.taps.partition_point(|(left, _)| *left < b);
+        if start < end { (start as u32, end as u32) } else { (0, 0) }
     }
 }
 
@@ -276,6 +272,25 @@ mod tests {
                 let a = ((y - r.y0) * r.width() + (x - r.x0)) as usize * 4;
                 let b = (y * w + x) as usize * 4;
                 assert_eq!(part[a..a + 4], full[b..b + 4], "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn affected_matches_a_full_scan_at_edges_and_extreme_scales() {
+        for filter in [Filter::CatmullRom, Filter::Lanczos3] {
+            for (src, dst) in [(1, 10), (1000, 1), (573, 321), (80, 95), (300, 300)] {
+                let axis = Axis::new(src, dst, filter);
+                for a in 0..src {
+                    for b in [a + 1, (a + 32).min(src), src] {
+                        let mut hits = (0..dst).filter(|&i| {
+                            let (l, r) = axis.span(i);
+                            l < b && a < r
+                        });
+                        let first = hits.next().unwrap();
+                        assert_eq!(axis.affected(a, b), (first, hits.next_back().unwrap_or(first) + 1));
+                    }
+                }
             }
         }
     }
