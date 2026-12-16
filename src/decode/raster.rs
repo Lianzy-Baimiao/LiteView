@@ -484,14 +484,14 @@ fn linear_to_srgb(v: f32) -> f32 {
 }
 
 /// 逐级缩小一半，直到长边 ≤ 512
-pub fn pyramid(img: &RgbaImage) -> Vec<Arc<RgbaImage>> {
+pub fn pyramid(img: &RgbaImage, translucent: bool) -> Vec<Arc<RgbaImage>> {
     let mut out: Vec<Arc<RgbaImage>> = Vec::new();
     loop {
         let src: &RgbaImage = out.last().map_or(img, |l| l);
         if src.width().max(src.height()) <= 512 {
             break;
         }
-        let half = Arc::new(halve(src));
+        let half = Arc::new(halve_pixels(src, translucent));
         out.push(half);
     }
     out
@@ -499,6 +499,10 @@ pub fn pyramid(img: &RgbaImage) -> Vec<Arc<RgbaImage>> {
 
 /// 2×2 平均缩小一半（按不透明度加权，透明像素的颜色不会渗进来）；奇数边重复最后一行 / 列
 pub fn halve(src: &RgbaImage) -> RgbaImage {
+    halve_pixels(src, true)
+}
+
+fn halve_pixels(src: &RgbaImage, translucent: bool) -> RgbaImage {
     let (w, h) = (src.width() as usize, src.height() as usize);
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
     let s = src.as_raw();
@@ -508,8 +512,17 @@ pub fn halve(src: &RgbaImage) -> RgbaImage {
         for x in 0..nw {
             let (x0, x1) = ((x * 2).min(w - 1), (x * 2 + 1).min(w - 1));
             let idx = [(y0 * w + x0) * 4, (y0 * w + x1) * 4, (y1 * w + x0) * 4, (y1 * w + x1) * 4];
-            let a: u32 = idx.iter().map(|&i| u32::from(s[i + 3])).sum();
             let o = &mut row[x * 4..x * 4 + 4];
+            if !translucent {
+                // 四个权重都是 255，约去后只需取平均。奇数边仍重复最后一个样本。
+                for c in 0..3 {
+                    let sum: u16 = idx.iter().map(|&i| u16::from(s[i + c])).sum();
+                    o[c] = ((sum + 2) / 4) as u8;
+                }
+                o[3] = 255;
+                continue;
+            }
+            let a: u32 = idx.iter().map(|&i| u32::from(s[i + 3])).sum();
             if a == 0 {
                 o.fill(0);
                 continue;
@@ -753,8 +766,16 @@ mod tests {
     }
 
     #[test]
+    fn opaque_pyramid_matches_alpha_weighted_filter() {
+        for (w, h) in [(1, 1201), (2001, 1), (1024, 700), (1583, 903)] {
+            let image = RgbaImage::from_fn(w, h, |x, y| image::Rgba([x as u8, y as u8, (x * 37 + y * 11) as u8, 255]));
+            assert_eq!(pyramid(&image, false), pyramid(&image, true));
+        }
+    }
+
+    #[test]
     fn pyramid_stops_at_512() {
-        let levels = pyramid(&RgbaImage::new(2000, 300));
+        let levels = pyramid(&RgbaImage::new(2000, 300), true);
         let sizes: Vec<_> = levels.iter().map(|l| l.dimensions()).collect();
         assert_eq!(sizes, [(1000, 150), (500, 75)]);
     }

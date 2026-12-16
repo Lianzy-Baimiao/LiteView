@@ -235,7 +235,7 @@ pub fn has_translucent_pixels(img: &RgbaImage) -> bool {
 pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decoded {
     let img = img.into();
     let has_alpha = has_translucent_pixels(&img);
-    let levels = raster::pyramid(&img);
+    let levels = raster::pyramid(&img, has_alpha);
     Decoded {
         info: Info {
             format,
@@ -334,7 +334,7 @@ fn finish(mut d: Decoded, opts: &Options) -> Result<Decoded, Error> {
         if bytes > opts.max_alloc {
             return Err(Error::TooLarge { width: image.width(), height: image.height() });
         }
-        *levels = raster::pyramid(image);
+        *levels = raster::pyramid(image, d.info.translucent);
     }
     Ok(d)
 }
