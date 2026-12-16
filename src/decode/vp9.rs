@@ -321,8 +321,13 @@ pub fn to_rgba(c: &Planes, alpha: Option<&Planes>, colour: Colour) -> RgbaImage 
 }
 
 /// 从头按顺序解出每一帧（f 返回 false 时停）。透明通道缺了某一帧时从那以后都不透明（码流断了接不上）
-pub fn each_frame(w: &Webm, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Result<(), Error> {
-    each_output(w, |i, color, alpha| f(i, to_rgba(&color, alpha.as_ref(), w.colour)))
+pub(super) fn each_frame_from(w: &Webm, first: usize, mut f: impl FnMut(usize, Option<RgbaImage>) -> bool) -> Result<(), Error> {
+    each_output(w, |i, color, alpha| {
+        // 仍按顺序解码依赖帧，跳过不需要的颜色转换。回调可能等待下一帧，先释放 NV12。
+        let image = (i >= first).then(|| to_rgba(&color, alpha.as_ref(), w.colour));
+        drop((color, alpha));
+        f(i, image)
+    })
 }
 
 /// 以解码器实际输出为准。先判断缓存能否容纳这一帧，再分配 RGBA 和转换颜色。
@@ -433,6 +438,17 @@ mod tests {
             assert_eq!(source.is_some(), expected < 6);
             assert_eq!(timing, delays);
             assert_eq!(limited.content.image_at(5).unwrap(), frames[5].image);
+            if let Some(source) = source {
+                let mut seen = Vec::new();
+                source
+                    .each_frame_from(3, |i, image| {
+                        assert_eq!(image.as_ref(), (i >= 3).then_some(frames[i].image.as_ref()));
+                        seen.push(i);
+                        i < 4
+                    })
+                    .unwrap();
+                assert_eq!(seen, [0, 1, 2, 3, 4]);
+            }
         }
         assert!(delays.iter().all(|t| t.as_millis() == 100), "{delays:?}");
         // 第 i 帧方块左边在 x = 4 + 5i，宽 20、上下 12 ~ 32

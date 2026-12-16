@@ -61,26 +61,31 @@ impl FrameStream {
         let worker = shared.clone();
         std::thread::spawn(move || {
             loop {
-                {
+                let first = {
                     let mut s = worker.state.lock().unwrap();
-                    while !s.stopped && s.missing().next().is_none() {
+                    loop {
+                        if s.stopped {
+                            return;
+                        }
+                        if let Some(first) = s.missing().next() {
+                            break first;
+                        }
                         s = worker.changed.wait(s).unwrap();
                     }
-                    if s.stopped {
-                        return;
-                    }
-                }
+                };
                 // 这一轮要解的下一帧；解码出错时它就是坏掉（或不存在）的那一帧
                 let (mut next, mut interrupted) = (0, false);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    source.each_frame(|i, image| {
+                    source.each_frame_from(first, |i, image| {
                         next = i + 1;
                         let mut s = worker.state.lock().unwrap();
                         if s.stopped || s.missing().any(|m| m < i) {
                             interrupted = true;
                             return false;
                         }
-                        if s.window.contains(&i) && !s.ready.iter().any(|r| r.0 == i) {
+                        if let Some(image) = image
+                            && s.window.contains(&i) && !s.ready.iter().any(|r| r.0 == i)
+                        {
                             s.ready.push((i, Arc::new(image)));
                             if s.waiting && s.window.start == i {
                                 drop(s);

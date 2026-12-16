@@ -111,12 +111,18 @@ pub enum AnimFormat {
 
 impl AnimSource {
     /// 从头顺序解码；回调返回 false 即取消，不保留已交付的 RGBA 帧。
-    pub fn each_frame(&self, f: impl FnMut(usize, RgbaImage) -> bool) -> Result<(), Error> {
+    pub fn each_frame(&self, mut f: impl FnMut(usize, RgbaImage) -> bool) -> Result<(), Error> {
+        self.each_frame_from(0, |i, image| f(i, image.expect("all frames requested")))
+    }
+
+    /// 从头恢复解码状态，first 之前仍逐帧通知进度，供调用方取消或回退。
+    pub(crate) fn each_frame_from(&self, first: usize, mut f: impl FnMut(usize, Option<RgbaImage>) -> bool) -> Result<(), Error> {
+        let deliver = |i, image| f(i, (i >= first).then_some(image));
         match self.format {
-            AnimFormat::Raster(format) => anim::each_frame(&self.data, format, &self.options, f),
-            AnimFormat::Jxl => extra::jxl_each_frame(&self.data, &self.options, f),
+            AnimFormat::Raster(format) => anim::each_frame(&self.data, format, &self.options, deliver),
+            AnimFormat::Jxl => extra::jxl_each_frame(&self.data, &self.options, deliver),
             #[cfg(windows)]
-            AnimFormat::Webm => vp9::each_frame(&webm::parse(&self.data)?, f),
+            AnimFormat::Webm => vp9::each_frame_from(&webm::parse(&self.data)?, first, f),
         }
     }
 }
@@ -132,9 +138,9 @@ impl Content {
                 }
                 let mut found = None;
                 if let Some(source) = source {
-                    source.each_frame(|i, image| {
+                    source.each_frame_from(index, |i, image| {
                         if i == index {
-                            found = Some(Arc::new(image));
+                            found = image.map(Arc::new);
                         }
                         i < index
                     })?;
