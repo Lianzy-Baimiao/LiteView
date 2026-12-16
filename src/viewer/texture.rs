@@ -10,6 +10,8 @@ use image::RgbaImage;
 use rayon::prelude::*;
 
 use super::view::Transform;
+use crate::editor::IRect;
+use crate::editor::resample::{Axis, Filter, render_banded_into};
 
 pub struct Tile {
     tex: TextureHandle,
@@ -34,6 +36,30 @@ struct Exact {
     zoom: f32,
     tex: TextureHandle,
     size: [u32; 2],
+    area: IRect,
+}
+
+impl Exact {
+    fn complete(&self) -> bool {
+        self.area == IRect::full(self.size[0], self.size[1])
+    }
+}
+
+struct Pending {
+    size: [u32; 2],
+    area: IRect,
+    rx: Receiver<ColorImage>,
+}
+
+/// 反算裁剪区在整张纹理上的像素范围。轴对齐的旋转和翻转只需要两个对角。
+fn visible_pixels(rect: Rect, clip: Rect, xf: Transform, w: u32, h: u32) -> IRect {
+    let area = rect.intersect(clip);
+    if !area.is_positive() {
+        return IRect::EMPTY;
+    }
+    let (u0, v0) = xf.unmap(rect, area.min);
+    let (u1, v1) = xf.unmap(rect, area.max);
+    IRect::around(u0.min(u1) * w as f32, v0.min(v1) * h as f32, u0.max(u1) * w as f32, v0.max(v1) * h as f32, w, h)
 }
 
 pub struct StillTextures {
@@ -42,7 +68,7 @@ pub struct StillTextures {
     size: (u32, u32),
     levels: Vec<Level>,
     exact: Option<Exact>,
-    pending: Option<(f32, Receiver<ColorImage>)>,
+    pending: Option<Pending>,
 }
 
 /// 缩放 zoom 下按准确尺寸缩小后的大小
@@ -69,7 +95,7 @@ impl StillTextures {
 
     /// 缩略图（已在显卡上）：在它算好的缩放比例下就是准确缩小的结果；要原图时 `upgrade`
     pub fn preview(name: &str, p: &crate::viewer::loader::Preview) -> Self {
-        let exact = Exact { zoom: p.zoom, tex: p.tex.clone(), size: p.size };
+        let exact = Exact { zoom: p.zoom, tex: p.tex.clone(), size: p.size, area: IRect::full(p.size[0], p.size[1]) };
         Self { name: name.to_owned(), size: (p.info.width, p.info.height), levels: Vec::new(), exact: Some(exact), pending: None }
     }
 
@@ -87,39 +113,60 @@ impl StillTextures {
     /// 缩小显示：缩放停下后在后台按准确尺寸高质量缩小，完成后 1:1 显示；没有时返回 false
     fn paint_exact(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect, zoom: f32, xf: Transform, settled: bool) -> bool {
         let (tw, th) = exact_size(self.size.0, self.size.1, zoom);
-        let same = |z: f32| (z - zoom).abs() < 1e-5;
-        if let Some((z, rx)) = &self.pending
-            && let Ok(img) = rx.try_recv()
-        {
-            if same(*z) {
+        let full = IRect::full(tw, th);
+        let (dw, dh) = if xf.rotation % 2 == 1 { (th, tw) } else { (tw, th) };
+        let r = Rect::from_min_size(rect.min, egui::vec2(dw as f32, dh as f32) / ctx.pixels_per_point());
+        let max = ctx.input(|i| i.max_texture_side) as u32;
+        let visible = if full.area() > 16 * 1024 * 1024 || tw > max || th > max {
+            visible_pixels(r, painter.clip_rect(), xf, tw, th)
+        } else {
+            full
+        };
+        if visible.is_empty() {
+            return false;
+        }
+        let covers = |size, area: IRect| size == [tw, th] && area.intersect(&visible) == visible;
+        if let Some(job) = &self.pending && let Ok(img) = job.rx.try_recv() {
+            if covers(job.size, job.area) {
                 let tex = ctx.load_texture(format!("{}-exact", self.name), img, TextureOptions::NEAREST);
-                self.exact = Some(Exact { zoom, tex, size: [tw, th] });
+                self.exact = Some(Exact { zoom, tex, size: job.size, area: job.area });
             }
             self.pending = None;
         }
-        let ready = self.exact.as_ref().is_some_and(|e| same(e.zoom));
-        let max = ctx.input(|i| i.max_texture_side) as u32;
-        if !ready && settled && exact_fits(tw, th, max) && self.pending.is_none() && !self.levels.is_empty() {
+        let ready = self.exact.as_ref().filter(|e| covers(e.size, e.area));
+        if ready.is_none() && settled && self.pending.is_none() && !self.levels.is_empty() {
+            // 多算一圈，轻微平移直接复用。整张图的采样坐标不变，输出只分配这一区域。
+            let padding = 256.min(max.saturating_sub(visible.width().max(visible.height())) / 2);
+            let area = IRect::new(
+                visible.x0.saturating_sub(padding),
+                visible.y0.saturating_sub(padding),
+                (visible.x1 + padding).min(tw),
+                (visible.y1 + padding).min(th),
+            );
+            if !exact_fits(area.width(), area.height(), max) {
+                return false;
+            }
             let sizes: Vec<_> = self.levels.iter().map(|l| l.image.dimensions()).collect();
             let src = self.levels[exact_source(&sizes, tw, th)].image.clone();
             let (tx, rx) = channel();
             let ctx2 = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(resample(&src, tw, th));
+                let _ = tx.send(resample_area(&src, tw, th, area));
                 ctx2.request_repaint();
             });
-            self.pending = Some((zoom, rx));
+            self.pending = Some(Pending { size: [tw, th], area, rx });
         }
-        let Some(e) = self.exact.as_ref().filter(|e| same(e.zoom)) else { return false };
-        let (dw, dh) = if xf.rotation % 2 == 1 { (e.size[1], e.size[0]) } else { (e.size[0], e.size[1]) };
-        let r = Rect::from_min_size(rect.min, egui::vec2(dw as f32, dh as f32) / ctx.pixels_per_point());
-        quad(painter, e.tex.id(), r, xf, [0.0, 0.0, 1.0, 1.0], Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
+        let Some(e) = ready else { return false };
+        let a = e.area;
+        let (w, h) = (tw as f32, th as f32);
+        let src = [a.x0 as f32 / w, a.y0 as f32 / h, a.x1 as f32 / w, a.y1 as f32 / h];
+        quad(painter, e.tex.id(), r, xf, src, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
         true
     }
 
     /// 打印预览要完整画面。优先用准确缩小的结果，否则用最小的完整一级。
     pub fn paint_resident(&self, painter: &Painter, rect: Rect, xf: Transform) {
-        if let Some(e) = &self.exact {
+        if let Some(e) = self.exact.as_ref().filter(|e| e.complete()) {
             quad(painter, e.tex.id(), rect, xf, [0.0, 0.0, 1.0, 1.0], Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)));
         } else if let Some(lvl) = self.levels.iter().rev().find(|l| !l.tiles.is_empty() && !l.tiled()) {
             paint_tiles(painter, &lvl.tiles, lvl.image.dimensions(), rect, xf);
@@ -140,7 +187,24 @@ impl StillTextures {
     /// 画到 rect（旋转后图片在屏幕上的矩形）；settled = 缩放没有在动画中
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, rect: Rect, zoom: f32, xf: Transform, nearest_above: f32, settled: bool) {
-        if zoom < 0.999 && self.paint_exact(ctx, painter, rect, zoom, xf, settled) {
+        if zoom >= 0.999 {
+            // 只丢掉已完成的过期结果，运行中的任务仍占一个名额。
+            if self.pending.as_ref().is_some_and(|job| job.rx.try_recv().is_ok()) {
+                self.pending = None;
+            }
+            if self.exact.as_ref().is_some_and(|e| !e.complete()) {
+                self.exact = None;
+            }
+        }
+        let ready = zoom < 0.999 && self.paint_exact(ctx, painter, rect, zoom, xf, settled);
+        // 局部高清纹理不能用于打印预览。打印预览需要一张完整的小图。
+        if self.levels.first().is_some_and(Level::tiled) && self.exact.as_ref().is_none_or(|e| !e.complete())
+            && let Some(last) = self.levels.last_mut()
+            && !last.tiled() && last.tiles.is_empty()
+        {
+            last.tiles = upload(ctx, &self.name, &last.image, ctx.input(|i| i.max_texture_side), false);
+        }
+        if ready {
             for level in &mut self.levels {
                 if level.tiled() {
                     level.tiles.clear();
@@ -158,13 +222,6 @@ impl StillTextures {
         let i = self.pick(zoom);
         let nearest = i == 0 && zoom >= nearest_above;
         let max_side = ctx.input(|inp| inp.max_texture_side).max(2048);
-        // 打印预览不能只显示画布上可见的几块。没有适应窗口预览时，额外留一张长边 ≤ 512 的全图。
-        if self.levels[i].tiled() && self.exact.is_none()
-            && let Some(last) = self.levels.last_mut()
-            && !last.tiled() && last.tiles.is_empty()
-        {
-            last.tiles = upload(ctx, &self.name, &last.image, max_side, false);
-        }
         for (index, level) in self.levels.iter_mut().enumerate() {
             if index != i && level.tiled() {
                 level.tiles.clear();
@@ -189,21 +246,10 @@ impl Level {
     /// 视口反算回原图网格。平移只换进出视口的块，避免把整张大图再复制一份给 egui 上传。
     fn visible_tiles(&mut self, ctx: &egui::Context, name: &str, rect: Rect, clip: Rect, xf: Transform, nearest: bool) {
         const STRIDE: u32 = 1536;
-        let area = rect.intersect(clip);
-        if !area.is_positive() {
-            self.tiles.clear();
-            return;
-        }
         let (w, h) = self.image.dimensions();
-        let (u0, v0) = xf.unmap(rect, area.min);
-        let (u1, v1) = xf.unmap(rect, area.max);
-        let range = |a: f32, b: f32, side: u32| {
-            let first = (a.min(b) * side as f32).floor() as u32 / STRIDE * STRIDE;
-            let end = ((a.max(b) * side as f32).ceil() as u32).min(side);
-            first..end
-        };
-        let xs = range(u0, u1, w);
-        let ys = range(v0, v1, h);
+        let area = visible_pixels(rect, clip, xf, w, h);
+        let xs = area.x0 / STRIDE * STRIDE..area.x1;
+        let ys = area.y0 / STRIDE * STRIDE..area.y1;
         self.tiles.retain(|t| self.nearest == nearest && xs.contains(&t.x0) && ys.contains(&t.y0));
         self.nearest = nearest;
         for y in ys.step_by(STRIDE as usize) {
@@ -325,11 +371,16 @@ fn upload_tile(ctx: &egui::Context, name: &str, img: &RgbaImage, [x0, y0]: [u32;
 
 /// 高质量缩小到 w × h（与编辑时缩小显示用同一个算法，多线程）
 pub(crate) fn resample(src: &RgbaImage, w: u32, h: u32) -> ColorImage {
-    // 直接写进结果的像素（不另外留一份 RGBA 再转）
     let (w, h) = (w.max(1), h.max(1));
-    let mut pixels = vec![Color32::TRANSPARENT; w as usize * h as usize];
-    crate::editor::resample::resize_into(bytemuck::cast_slice_mut(&mut pixels), src, w, h, crate::editor::resample::Filter::CatmullRom, true);
-    ColorImage::new([w as usize, h as usize], pixels)
+    resample_area(src, w, h, IRect::full(w, h))
+}
+
+fn resample_area(src: &RgbaImage, w: u32, h: u32, area: IRect) -> ColorImage {
+    let ax = Axis::new(src.width(), w, Filter::CatmullRom);
+    let ay = Axis::new(src.height(), h, Filter::CatmullRom);
+    let mut pixels = vec![Color32::TRANSPARENT; area.area() as usize];
+    render_banded_into(bytemuck::cast_slice_mut(&mut pixels), src, &ax, &ay, area, true);
+    ColorImage::new([area.width() as usize, area.height() as usize], pixels)
 }
 
 /// 这么多像素以下单线程转换（不到 1 ms）：动图每次换帧都叫醒全部线程池线程，它们空转一会儿才睡，
@@ -433,6 +484,27 @@ impl Default for AnimTexture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cropped_resample_matches_full_image_after_rotation_and_flip() {
+        let src = RgbaImage::from_fn(341, 233, |x, y| image::Rgba([x as u8, y as u8, (x ^ y) as u8, (x + y) as u8]));
+        let (w, h) = (251, 169);
+        let full = resample(&src, w, h);
+        let rect = Rect::from_min_size(pos2(-10.0, -20.0), egui::vec2(512.0, 512.0));
+        for rotation in 0..4 {
+            for flip_h in [false, true] {
+                let xf = Transform { rotation, flip_h, flip_v: true };
+                let clip = Rect::from_two_pos(xf.map(rect, 0.25, 0.5), xf.map(rect, 1.0, 0.75));
+                let area = visible_pixels(rect, clip, xf, w, h);
+                assert_eq!(area, IRect::new(62, 84, 251, 127));
+                let part = resample_area(&src, w, h, area);
+                for (y, row) in part.pixels.chunks_exact(area.width() as usize).enumerate() {
+                    let offset = (area.y0 as usize + y) * w as usize + area.x0 as usize;
+                    assert_eq!(row, &full.pixels[offset..offset + row.len()]);
+                }
+            }
+        }
+    }
 
     #[test]
     fn large_texture_tracks_visible_pixels_and_reuses_the_overlap() {
