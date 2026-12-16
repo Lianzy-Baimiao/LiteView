@@ -166,7 +166,7 @@ fn convert_batches(buf: &mut [u8], n: usize, s: usize, px: impl Fn(&[u8]) -> [u8
 }
 
 /// 按 EXIF 方向转正，都在原来的缓冲区里：翻转、转 180° 直接做；转 90° 先原地转置，再翻转
-fn orient(mut buf: Vec<u8>, w: u32, h: u32, o: Orientation) -> RgbaImage {
+pub(super) fn orient(mut buf: Vec<u8>, w: u32, h: u32, o: Orientation) -> RgbaImage {
     let (wu, hu) = (w as usize, h as usize);
     let px = buf.as_chunks_mut::<4>().0;
     let (w, h) = match o {

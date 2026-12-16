@@ -320,8 +320,14 @@ fn reencode(data: &[u8], format: ImageFormat, xf: Transform, opts: &crate::decod
         Ok(Orientation::NoTransforms) | Err(_) => exif.as_deref().and_then(Orientation::from_exif_chunk).unwrap_or(Orientation::NoTransforms),
         Ok(o) => o,
     };
+    let orientation = Orientation::from_exif(compose(shown.to_exif(), xf)).unwrap_or(Orientation::NoTransforms);
+    // PNG 的 IHDR 颜色类型为 3 时直接转索引，避免展开成 RGB(A) 后损失调色板。
+    if format == ImageFormat::Png && data.get(25) == Some(&3) {
+        drop(decoder);
+        return rotate_indexed_png(data, orientation, icc, exif.as_deref(), opts);
+    }
     let mut img = DynamicImage::from_decoder(decoder).map_err(corrupt)?;
-    img.apply_orientation(Orientation::from_exif(compose(shown.to_exif(), xf)).unwrap_or(Orientation::NoTransforms));
+    img.apply_orientation(orientation);
     match format {
         ImageFormat::Png => png_keeping_metadata(&img, data, icc, exif.as_deref()),
         _ => encode_native(&img, format),
@@ -356,11 +362,64 @@ fn png_keeping_metadata(img: &DynamicImage, original: &[u8], icc: Option<Vec<u8>
         }
         enc.write_image(img.as_bytes(), img.width(), img.height(), img.color().into()).map_err(|e| e.to_string())?;
     }
-    let encoded = out.into_inner();
+    Ok(restore_png_chunks(out.into_inner(), original, has_icc))
+}
+
+fn rotate_indexed_png(data: &[u8], orientation: Orientation, icc: Option<Vec<u8>>, exif: Option<&[u8]>, opts: &crate::decode::Options) -> Result<Vec<u8>, String> {
+    let corrupt = || crate::i18n::tr().err_corrupt.to_owned();
+    let limits = png::Limits { bytes: usize::try_from(opts.max_alloc).unwrap_or(usize::MAX) };
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let mut reader = decoder.read_info().map_err(|_| corrupt())?;
+    let mut packed = vec![0; reader.output_buffer_size().ok_or_else(corrupt)?];
+    let frame = reader.next_frame(&mut packed).map_err(|_| corrupt())?;
+    let palette = reader.info().palette.as_deref().ok_or_else(corrupt)?;
+    let depth = frame.bit_depth as usize;
+    let mask = (255u16 >> (8 - depth)) as u8;
+    // 每个索引用一个灰度字节承载，复用静态图的八种方向变换。每行末尾的填充位单独处理。
+    let indices = image::GrayImage::from_fn(frame.width, frame.height, |x, y| {
+        let bit = x as usize * depth;
+        let byte = packed[y as usize * frame.line_size + bit / 8];
+        image::Luma([(byte >> (8 - depth - bit % 8)) & mask])
+    });
+    drop(packed);
+    if indices.as_raw().iter().any(|&i| usize::from(i) >= palette.len() / 3) {
+        return Err(corrupt());
+    }
+    let mut image = DynamicImage::ImageLuma8(indices);
+    image.apply_orientation(orientation);
+    let (width, height) = (image.width(), image.height());
+    let stride = (width as usize * depth).div_ceil(8);
+    let mut rotated = vec![0; stride * height as usize];
+    for (row, output) in image.as_bytes().chunks_exact(width as usize).zip(rotated.chunks_exact_mut(stride)) {
+        for (x, &index) in row.iter().enumerate() {
+            let bit = x * depth;
+            output[bit / 8] |= index << (8 - depth - bit % 8);
+        }
+    }
+    drop(image);
+    let mut info = png::Info::with_size(width, height);
+    info.color_type = png::ColorType::Indexed;
+    info.bit_depth = frame.bit_depth;
+    info.palette = Some(palette.into());
+    info.trns = reader.info().trns.as_deref().map(Into::into);
+    let has_icc = icc.is_some();
+    info.icc_profile = icc.map(Into::into);
+    info.exif_metadata = exif.and_then(clean_exif).map(Into::into);
+    let mut out = Vec::new();
+    let encoder = png::Encoder::with_info(&mut out, info).map_err(|e| e.to_string())?;
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(&rotated).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(restore_png_chunks(out, data, has_icc))
+}
+
+fn restore_png_chunks(encoded: Vec<u8>, original: &[u8], has_icc: bool) -> Vec<u8> {
     // 搬过来的块放在 IHDR 后面（都要求在 PLTE / IDAT 前面或不限位置）
     let ihdr_end = png_chunks(&encoded).next().map_or(0, |(_, end, _)| end);
     if ihdr_end == 0 {
-        return Ok(encoded);
+        return encoded;
     }
     let mut kept = Vec::new();
     for (start, end, kind) in png_chunks(original) {
@@ -368,7 +427,7 @@ fn png_keeping_metadata(img: &DynamicImage, original: &[u8], icc: Option<Vec<u8>
             kept.extend_from_slice(&original[start..end]);
         }
     }
-    Ok([&encoded[..ihdr_end], &kept, &encoded[ihdr_end..]].concat())
+    [&encoded[..ihdr_end], &kept, &encoded[ihdr_end..]].concat()
 }
 
 /// PNG 的块：(开始, 结束（含 CRC）, 类型)；结构不对就停
@@ -903,6 +962,43 @@ mod tests {
                 let (before, after, out) = save_rotated(bytes.get_ref(), ext, xf);
                 assert_eq!(crate::decode::sniff::sniff(&out, ext), crate::decode::Kind::Raster(format), "{ext}: written in the same format");
                 assert_eq!(after.first_image().as_ref(), &apply_transform(before.first_image(), xf), "{ext} {xf:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_png_keeps_depth_palette_transparency_and_odd_width_rows() {
+        use png::BitDepth::*;
+        for depth in [One, Two, Four, Eight] {
+            let mut base = Vec::new();
+            let mut info = png::Info::with_size(13, 7);
+            let palette: Vec<u8> = (0..1usize << depth as usize).flat_map(|i| [i as u8, 255 - i as u8, 90]).collect();
+            info.color_type = png::ColorType::Indexed;
+            info.bit_depth = depth;
+            info.palette = Some(palette.as_slice().into());
+            info.trns = Some(vec![0, 127].into());
+            info.exif_metadata = Some(sample_exif().into());
+            info.icc_profile = Some(b"profile bytes".as_slice().into());
+            let len = (13 * depth as usize).div_ceil(8) * 7;
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 137 + 21) as u8).collect();
+            let mut writer = png::Encoder::with_info(&mut base, info).unwrap().write_header().unwrap();
+            writer.write_image_data(&bytes).unwrap();
+            writer.finish().unwrap();
+            let text = png_chunk(b"tEXt", b"Author\0LiteView");
+            base.splice(33..33, text);
+            for direction in 1..=8 {
+                let xf = transform_of(direction);
+                let (before, after, out) = save_rotated(&base, "png", xf);
+                assert_eq!((before.info.width, before.info.height), (7, 13));
+                assert_eq!(after.first_image().as_ref(), &apply_transform(before.first_image(), xf));
+                assert!(contains(&out, b"Author\0LiteView"));
+                let reader = png::Decoder::new(Cursor::new(out)).read_info().unwrap();
+                let info = reader.info();
+                assert_eq!(info.color_type, png::ColorType::Indexed);
+                assert_eq!(info.bit_depth, depth);
+                assert_eq!(info.palette.as_deref(), Some(palette.as_slice()));
+                assert_eq!(info.trns.as_deref(), Some([0, 127].as_slice()));
+                assert_eq!(info.icc_profile.as_deref(), Some(b"profile bytes".as_slice()));
             }
         }
     }

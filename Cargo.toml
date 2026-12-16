@@ -16,6 +16,7 @@ path = "src/main.rs"
 egui = "=0.36.2"
 # 与 epaint 用同一个版本，启动时预检系统字体（不新增依赖）
 skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
+png = "=0.18.1"
 image = { version = "=0.25.10", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 resvg = { version = "=0.48.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 gif = "=0.14.2"

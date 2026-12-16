@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use image::RgbaImage;
-use rayon::prelude::*;
+use image::metadata::Orientation;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 
@@ -62,8 +62,15 @@ pub fn decode(data: &[u8], kind: Kind, opts: &Options) -> Result<Decoded, Error>
         let stride = w * 4;
         let mut buf = vec![0u8; stride as usize * h as usize];
         conv.CopyPixels(std::ptr::null(), stride, &mut buf).map_err(codec_error)?;
-        let has_alpha = buf.par_chunks(4).any(|p| p[3] != 255);
-        let image = RgbaImage::from_raw(w, h, buf).ok_or(Error::Corrupt("size".into()))?;
+        // 系统 JPEG/TIFF 解码器交付文件中的像素，方向标记另存。HEIF 等由系统处理方向。
+        let orientation = match kind {
+            Kind::Raster(image::ImageFormat::Jpeg) => crate::save::jpeg_orientation(data),
+            Kind::Raster(image::ImageFormat::Tiff) => crate::save::tiff_orientation(data),
+            _ => None,
+        }.and_then(Orientation::from_exif).unwrap_or(Orientation::NoTransforms);
+        let image = super::raster::orient(buf, w, h, orientation);
+        let (w, h) = image.dimensions();
+        let has_alpha = super::has_translucent_pixels(&image);
         Ok(Decoded {
             info: Info {
                 format: name(container, kind),
@@ -165,6 +172,30 @@ mod tests {
 
     fn class(code: HRESULT, kind: Kind, sequence_only: bool) -> Error {
         classify(&WinError::from_hresult(code), kind, sequence_only)
+    }
+
+    #[test]
+    fn system_jpeg_and_tiff_apply_the_saved_orientation_once() {
+        use image::{DynamicImage, ImageFormat, Rgba};
+        let img = RgbaImage::from_fn(11, 7, |x, y| Rgba([x as u8 * 20, y as u8 * 30, 91, 255]));
+        for format in [ImageFormat::Jpeg, ImageFormat::Tiff] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            DynamicImage::ImageRgba8(img.clone()).write_to(&mut bytes, format).unwrap();
+            let data = bytes.into_inner();
+            let open = |data: &[u8]| decode(data, Kind::Raster(format), &Options::default()).unwrap();
+            let before = open(&data);
+            for orientation in 1..=8 {
+                let edited = if format == ImageFormat::Jpeg {
+                    crate::save::jpeg_set_orientation(&data, orientation)
+                } else {
+                    crate::save::tiff_set_orientation(data.clone(), orientation)
+                }.unwrap();
+                let after = open(&edited);
+                let expected = crate::save::apply_transform(before.first_image(), crate::save::transform_of(orientation));
+                assert_eq!((after.info.width, after.info.height), expected.dimensions());
+                assert_eq!(after.first_image().as_ref(), &expected, "{format:?} orientation {orientation}");
+            }
+        }
     }
 
     #[test]

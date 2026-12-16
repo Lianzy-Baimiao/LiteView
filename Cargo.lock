@@ -2182,6 +2182,7 @@ dependencies = [
  "log",
  "memmap2",
  "notify",
+ "png",
  "pollster 0.4.0",
  "raw-window-handle",
  "rayon",
