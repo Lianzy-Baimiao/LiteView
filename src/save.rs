@@ -84,14 +84,16 @@ pub fn encode_with(img: &RgbaImage, fmt: Format, quality: u8, meta: &Meta) -> Re
     if fmt == Format::Gif {
         return gif::encode(img);
     }
-    let opaque = img.pixels().all(|p| p.0[3] == 255);
-    let rgb = opaque || matches!(fmt, Format::Jpeg | Format::Bmp);
-    let flat;
-    let (bytes, color): (&[u8], image::ExtendedColorType) = if rgb {
-        flat = flatten(img);
-        (flat.as_raw(), image::ExtendedColorType::Rgb8)
-    } else {
-        (img.as_raw(), image::ExtendedColorType::Rgba8)
+    // JPEG 按编码块铺白底，无损 WebP 直接读 RGBA。只有需要连续 RGB 的编码器才转整张。
+    let rgb = match fmt {
+        Format::Bmp => true,
+        Format::Png | Format::Tiff => !crate::decode::has_translucent_pixels(img),
+        _ => false,
+    };
+    let flat = rgb.then(|| flatten(img));
+    let (bytes, color) = match &flat {
+        Some(rgb) => (rgb.as_raw(), image::ExtendedColorType::Rgb8),
+        None => (img.as_raw(), image::ExtendedColorType::Rgba8),
     };
     let (w, h) = img.dimensions();
     let mut out = Cursor::new(Vec::new());
@@ -108,7 +110,7 @@ pub fn encode_with(img: &RgbaImage, fmt: Format, quality: u8, meta: &Meta) -> Re
         Format::Jpeg => {
             let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
             add_meta(&mut enc)?;
-            enc.write_image(bytes, w, h, color)
+            enc.encode_image(&WhiteBackground(img))
         }
         Format::Png => {
             let mut enc = image::codecs::png::PngEncoder::new(&mut out);
@@ -182,14 +184,31 @@ pub fn clean_exif(raw: &[u8]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// 透明部分与白色混合
-fn flatten(img: &RgbaImage) -> image::RgbImage {
-    image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
-        let p = img.get_pixel(x, y).0;
-        let a = u32::from(p[3]);
+/// JPEG 编码器每次只读取一个 8 × 8 块，按需与白色混合。
+struct WhiteBackground<'a>(&'a RgbaImage);
+
+impl image::GenericImageView for WhiteBackground<'_> {
+    type Pixel = image::Rgb<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.0.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let [r, g, b, alpha] = self.0.get_pixel(x, y).0;
+        if alpha == 255 {
+            return image::Rgb([r, g, b]);
+        }
+        let a = u32::from(alpha);
         let mix = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
-        image::Rgb([mix(p[0]), mix(p[1]), mix(p[2])])
-    })
+        image::Rgb([mix(r), mix(g), mix(b)])
+    }
+}
+
+fn flatten(img: &RgbaImage) -> image::RgbImage {
+    use image::GenericImageView;
+    let view = WhiteBackground(img);
+    image::RgbImage::from_fn(img.width(), img.height(), |x, y| view.get_pixel(x, y))
 }
 
 pub fn write(path: &Path, img: &RgbaImage, fmt: Format, quality: u8) -> Result<(), String> {
@@ -806,6 +825,27 @@ mod tests {
         assert_eq!(compose(1, cw), 6);
         assert_eq!(compose(6, cw), 3);
         assert_eq!(compose(8, cw), 1);
+    }
+
+    #[test]
+    fn blockwise_jpeg_matches_full_white_composite_with_metadata() {
+        use image::ImageEncoder;
+        // 跨过多个 8 × 8 块，同时覆盖透明、半透明、不透明和右下补边。
+        let img = RgbaImage::from_fn(19, 17, |x, y| image::Rgba([(x * 11) as u8, (y * 13) as u8, 70, (y * 19 + x) as u8]));
+        let reference = image::RgbImage::from_fn(19, 17, |x, y| {
+            let [r, g, b, alpha] = img.get_pixel(x, y).0;
+            let mix = |c: u8| (255.0 - f64::from(255 - c) * f64::from(alpha) / 255.0).round() as u8;
+            image::Rgb([mix(r), mix(g), mix(b)])
+        });
+        let meta = Meta { exif: Some(sample_exif()), icc: Some(vec![7; 156]) };
+        for quality in [1, 86, 100] {
+            let mut expected = Vec::new();
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut expected, quality);
+            encoder.set_icc_profile(meta.icc.clone().unwrap()).unwrap();
+            encoder.set_exif_metadata(meta.exif.clone().unwrap()).unwrap();
+            encoder.write_image(reference.as_raw(), 19, 17, image::ExtendedColorType::Rgb8).unwrap();
+            assert_eq!(encode_with(&img, Format::Jpeg, quality, &meta).unwrap(), expected);
+        }
     }
 
     #[test]
