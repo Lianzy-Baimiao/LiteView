@@ -44,7 +44,7 @@ fn png_preview(data: &[u8], cancelled: &AtomicBool, side: u32) -> Result<RgbaIma
     let info = reader.info();
     let (w, h) = (info.width, info.height);
     super::check_size(w, h)?;
-    if info.interlaced || info.animation_control.is_some() {
+    if info.animation_control.is_some() {
         return Err(Error::Unsupported);
     }
     let orientation = info.exif_metadata.as_deref().and_then(Orientation::from_exif_chunk).unwrap_or(Orientation::NoTransforms);
@@ -57,27 +57,40 @@ fn png_preview(data: &[u8], cancelled: &AtomicBool, side: u32) -> Result<RgbaIma
     let mut result = RgbaImage::new(tw, th);
     // 逐行解压，只取各目标像素中心的样本。保留解码器行缓冲和最多 2048² 的输出。
     let sample = |index: u32, source: u32, dest: u32| (2 * index + 1) * source / (2 * dest);
-    let mut next = 0;
-    for y in 0..h {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(Error::Unsupported);
-        }
-        let row = reader.next_row().map_err(corrupt)?.ok_or_else(|| Error::Corrupt("missing PNG row".into()))?;
-        if next >= th || y != sample(next, h, th) {
+    // Adam7 七轮扫描各自的起点和步长 (x0, y0, dx, dy)。每轮只取落在该网格上的目标像素。
+    const ADAM7: &[(u32, u32, u32, u32)] = &[(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
+    let passes = if info.interlaced { ADAM7 } else { &[(0, 0, 1, 1)] };
+    for &(x0, y0, dx, dy) in passes {
+        if x0 >= w {
             continue;
         }
-        for x in 0..tw {
-            let start = sample(x, w, tw) as usize * channels;
-            let pixel = match row.data()[start..start + channels] {
-                [l] => [l, l, l, 255],
-                [l, a] => [l, l, l, a],
-                [r, g, b] => [r, g, b, 255],
-                [r, g, b, a] => [r, g, b, a],
-                _ => return Err(Error::Unsupported),
-            };
-            result.put_pixel(x, next, image::Rgba(pixel));
+        let columns: Vec<_> = (0..tw).filter_map(|x| {
+            let offset = sample(x, w, tw).checked_sub(x0)?;
+            offset.is_multiple_of(dx).then_some((x, (offset / dx) as usize * channels))
+        }).collect();
+        let mut next = 0;
+        for y in (y0..h).step_by(dy as usize) {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::Unsupported);
+            }
+            let row = reader.next_row().map_err(corrupt)?.ok_or_else(|| Error::Corrupt("missing PNG row".into()))?;
+            while next < th && sample(next, h, th) < y {
+                next += 1;
+            }
+            if next >= th || sample(next, h, th) != y {
+                continue;
+            }
+            for &(x, start) in &columns {
+                let pixel = match row.data().get(start..start + channels) {
+                    Some(&[l]) => [l, l, l, 255],
+                    Some(&[l, a]) => [l, l, l, a],
+                    Some(&[r, g, b]) => [r, g, b, 255],
+                    Some(&[r, g, b, a]) => [r, g, b, a],
+                    _ => return Err(Error::Corrupt("short PNG row".into())),
+                };
+                result.put_pixel(x, next, image::Rgba(pixel));
+            }
         }
-        next += 1;
     }
     reader.finish().map_err(corrupt)?;
     Ok(super::raster::orient(result.into_raw(), tw, th, orientation))
@@ -105,6 +118,29 @@ mod tests {
         assert!(!supports(Path::new("a.png"), 65536, 10));
         assert!(!supports(Path::new("a.png"), 50000, 50000));
         assert!(supports(Path::new("a.PNG"), 24192, 32256));
+    }
+
+    #[test]
+    fn adam7_preview_samples_the_same_centers_as_noninterlaced_png() {
+        // 9 × 7 灰度，像素值依次为 0..63，覆盖全部七轮和不完整的末行末列。
+        let data = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 9,
+            0, 0, 0, 7, 8, 0, 0, 0, 1, 136, 247, 8, 42, 0, 0, 0, 84, 73, 68, 65,
+            84, 120, 156, 5, 193, 135, 2, 66, 0, 0, 5, 192, 103, 203, 74, 86, 217, 81, 89, 89,
+            69, 217, 254, 255, 179, 220, 1, 60, 104, 60, 179, 18, 36, 139, 164, 128, 102, 88, 55, 7,
+            255, 113, 94, 119, 16, 20, 195, 65, 55, 175, 54, 94, 105, 254, 198, 48, 45, 27, 78, 130,
+            40, 201, 202, 89, 189, 192, 245, 252, 32, 188, 71, 241, 3, 85, 221, 180, 159, 111, 215, 255,
+            14, 249, 180, 7, 162, 144, 50, 42, 142, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+            130,
+        ];
+        let image = image::load_from_memory(&data).unwrap().to_rgba8();
+        let mut plain = Cursor::new(Vec::new());
+        image.write_to(&mut plain, ImageFormat::Png).unwrap();
+        let stop = AtomicBool::new(false);
+        for side in 1..=9 {
+            assert_eq!(png_preview(&data, &stop, side).unwrap(), png_preview(plain.get_ref(), &stop, side).unwrap());
+        }
+        assert!(png_preview(&data[..100], &stop, 5).is_err());
     }
 
     #[cfg(windows)]
