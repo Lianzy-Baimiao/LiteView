@@ -4,13 +4,13 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
-use egui::{Color32, ColorImage, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2};
+use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use image::RgbaImage;
 
 use crate::editor::IRect;
 use crate::editor::history::Doc;
 use crate::editor::resample::{self, Axis, Filter};
-use crate::viewer::texture::{Tile, paint_tiles_rotated, update_tiles, upload};
+use crate::viewer::texture::{Tile, exact_fits, exact_size, paint_tiles_rotated, sync_visible_tiles, update_tiles, upload, use_visible_tiles, visible_pixels};
 use crate::viewer::view::Transform;
 
 /// 缩小显示的图：zoom 下准确尺寸
@@ -41,7 +41,7 @@ pub struct EditTextures {
 
 /// zoom 下准确的显示尺寸（与看图一致）
 fn target(img: &RgbaImage, zoom: f32) -> (u32, u32) {
-    (((img.width() as f32 * zoom).round() as u32).max(1), ((img.height() as f32 * zoom).round() as u32).max(1))
+    exact_size(img.width(), img.height(), zoom)
 }
 
 fn compute(img: &RgbaImage, zoom: f32) -> (Axis, Axis, ColorImage) {
@@ -71,6 +71,16 @@ impl Exact {
     }
 }
 
+/// 拉直预览绕图片中心旋转，反向旋转视口的四个角，取能覆盖它们的矩形。
+fn unrotate_clip(clip: Rect, center: Pos2, angle: f32) -> Rect {
+    if angle == 0.0 || !clip.is_positive() {
+        return clip;
+    }
+    let inverse = egui::emath::Rot2::from_angle(-angle.to_radians());
+    let corners = [clip.left_top(), clip.right_top(), clip.left_bottom(), clip.right_bottom()];
+    Rect::from_points(&corners.map(|p| center + inverse * (p - center)))
+}
+
 impl EditTextures {
     /// 每帧画之前：取走文档改过的范围，更新已有的纹理
     pub fn sync(&mut self, doc: &mut Doc) {
@@ -96,8 +106,12 @@ impl EditTextures {
     pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, img: &Arc<RgbaImage>, rect: Rect, zoom: f32, nearest_above: f32, settled: bool, angle: f32) {
         let max = ctx.input(|i| i.max_texture_side) as u32;
         let (tw, th) = target(img, zoom);
-        let fits = zoom < 0.999 && tw <= max && th <= max && u64::from(tw) * u64::from(th) <= 40_000_000;
+        let fits = zoom < 0.999 && exact_fits(tw, th, max);
         if fits {
+            if use_visible_tiles(img) {
+                self.tiles.clear();
+                self.stale = IRect::EMPTY;
+            }
             self.poll(ctx, img);
             let same = |z: f32| (z - zoom).abs() < 1e-5;
             if self.exact.is_none() {
@@ -123,13 +137,20 @@ impl EditTextures {
             }
         }
         let nearest = zoom >= nearest_above;
-        if self.tiles.is_empty() || self.nearest != nearest {
-            self.tiles = upload(ctx, "edit", img, ctx.input(|i| i.max_texture_side).max(2048), nearest);
+        if self.nearest != nearest {
+            self.tiles.clear();
             self.nearest = nearest;
-            self.stale = IRect::EMPTY;
-        } else if !self.stale.is_empty() {
+        }
+        if !self.stale.is_empty() {
             let s = std::mem::take(&mut self.stale);
             update_tiles(&mut self.tiles, img, s.x0, s.y0, s.x1, s.y1, nearest);
+        }
+        if use_visible_tiles(img) {
+            let clip = unrotate_clip(painter.clip_rect(), rect.center(), angle);
+            let area = visible_pixels(rect, clip, Transform::default(), img.width(), img.height());
+            sync_visible_tiles(&mut self.tiles, ctx, "edit", img, area, nearest);
+        } else if self.tiles.is_empty() {
+            self.tiles = upload(ctx, "edit", img, max.max(2048) as usize, nearest);
         }
         paint_tiles_rotated(painter, &self.tiles, img.dimensions(), rect, Transform::default(), angle);
     }
@@ -153,6 +174,20 @@ impl EditTextures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn straightening_includes_every_visible_corner_at_high_zoom() {
+        let center = pos2(-540.0, 3141.0);
+        let clip = Rect::from_min_size(pos2(10.0, 20.0), vec2(1301.0, 820.0));
+        for angle in [-15.0_f32, -3.5, 0.0, 10.0, 15.0] {
+            let bounds = unrotate_clip(clip, center, angle);
+            let rotation = egui::emath::Rot2::from_angle(angle.to_radians());
+            for corner in [clip.left_top(), clip.right_top(), clip.left_bottom(), clip.right_bottom()] {
+                let source = center + rotation.inverse() * (corner - center);
+                assert!(bounds.expand(0.001).contains(source));
+            }
+        }
+    }
 
     /// 直接写进 ColorImage 的像素，与以前「算出 RGBA → from_rgba_premultiplied」的结果相同（整张和改了一块）
     #[test]

@@ -38,7 +38,8 @@ impl App {
             self.show_toast(t.edit_large);
         }
         let xf = self.view.xf;
-        let img = crate::save::apply_transform(image, xf);
+        // 与查看器共用未变换的原图，局部写入时 Doc 通过 Arc::make_mut 分离像素。
+        let img = if xf.is_identity() { image.clone() } else { std::sync::Arc::new(crate::save::apply_transform(image, xf)) };
         let s = &self.settings;
         let doc = Doc::new(img, s.undo_steps as usize, s.undo_mb as usize * 1048576);
         let Some(cur) = self.cur.as_ref() else { return };
@@ -197,6 +198,26 @@ mod tests {
             }
         });
         app.editor.as_ref().is_some_and(|ed| ed.drag.is_some())
+    }
+
+    #[test]
+    fn editing_shares_unmodified_pixels_and_preserves_the_original_on_discard() {
+        use std::sync::Arc;
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(13, 7), "PNG"));
+        let original = app.decoded().unwrap().first_image().clone();
+        app.enter_edit(Tool::Redact);
+        let mut ed = app.editor.take().unwrap();
+        assert!(Arc::ptr_eq(&ed.doc.image, &original));
+        ed.doc.image_mut().put_pixel(0, 0, image::Rgba([255; 4]));
+        assert!(!Arc::ptr_eq(&ed.doc.image, &original));
+        app.exit_edit(ed);
+        assert_eq!(app.decoded().unwrap().first_image().get_pixel(0, 0).0, [0; 4]);
+        app.view.xf.rotate(true);
+        app.enter_edit(Tool::Select);
+        assert_eq!(app.editor.as_ref().unwrap().doc.image.dimensions(), (7, 13));
     }
 
     #[test]

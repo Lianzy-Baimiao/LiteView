@@ -52,7 +52,7 @@ struct Pending {
 }
 
 /// 反算裁剪区在整张纹理上的像素范围。轴对齐的旋转和翻转只需要两个对角。
-fn visible_pixels(rect: Rect, clip: Rect, xf: Transform, w: u32, h: u32) -> IRect {
+pub(crate) fn visible_pixels(rect: Rect, clip: Rect, xf: Transform, w: u32, h: u32) -> IRect {
     let area = rect.intersect(clip);
     if !area.is_positive() {
         return IRect::EMPTY;
@@ -240,23 +240,35 @@ impl StillTextures {
 
 impl Level {
     fn tiled(&self) -> bool {
-        self.image.len() > 64 * 1024 * 1024
+        use_visible_tiles(&self.image)
     }
 
     /// 视口反算回原图网格。平移只换进出视口的块，避免把整张大图再复制一份给 egui 上传。
     fn visible_tiles(&mut self, ctx: &egui::Context, name: &str, rect: Rect, clip: Rect, xf: Transform, nearest: bool) {
-        const STRIDE: u32 = 1536;
         let (w, h) = self.image.dimensions();
         let area = visible_pixels(rect, clip, xf, w, h);
-        let xs = area.x0 / STRIDE * STRIDE..area.x1;
-        let ys = area.y0 / STRIDE * STRIDE..area.y1;
-        self.tiles.retain(|t| self.nearest == nearest && xs.contains(&t.x0) && ys.contains(&t.y0));
-        self.nearest = nearest;
-        for y in ys.step_by(STRIDE as usize) {
-            for x in xs.clone().step_by(STRIDE as usize) {
-                if !self.tiles.iter().any(|t| t.x0 == x && t.y0 == y) {
-                    self.tiles.push(upload_tile(ctx, name, &self.image, [x, y], STRIDE, nearest));
-                }
+        if self.nearest != nearest {
+            self.tiles.clear();
+            self.nearest = nearest;
+        }
+        sync_visible_tiles(&mut self.tiles, ctx, name, &self.image, area, nearest);
+    }
+}
+
+pub(crate) fn use_visible_tiles(img: &RgbaImage) -> bool {
+    img.len() > 64 * 1024 * 1024
+}
+
+/// 调用方在采样方式改变时清空 tiles。新进入视口的块直接取当前图像的像素。
+pub(crate) fn sync_visible_tiles(tiles: &mut Vec<Tile>, ctx: &egui::Context, name: &str, img: &RgbaImage, area: IRect, nearest: bool) {
+    const STRIDE: u32 = 1536;
+    let xs = area.x0 / STRIDE * STRIDE..area.x1;
+    let ys = area.y0 / STRIDE * STRIDE..area.y1;
+    tiles.retain(|t| xs.contains(&t.x0) && ys.contains(&t.y0));
+    for y in ys.step_by(STRIDE as usize) {
+        for x in xs.clone().step_by(STRIDE as usize) {
+            if !tiles.iter().any(|t| t.x0 == x && t.y0 == y) {
+                tiles.push(upload_tile(ctx, name, img, [x, y], STRIDE, nearest));
             }
         }
     }

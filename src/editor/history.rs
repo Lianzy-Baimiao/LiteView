@@ -167,9 +167,9 @@ pub struct Doc {
 }
 
 impl Doc {
-    pub fn new(image: RgbaImage, max_steps: usize, max_bytes: usize) -> Self {
+    pub fn new(image: impl Into<Arc<RgbaImage>>, max_steps: usize, max_bytes: usize) -> Self {
         Self {
-            image: Arc::new(image),
+            image: image.into(),
             undo: VecDeque::new(),
             redo: Vec::new(),
             bytes: 0,
@@ -196,7 +196,7 @@ impl Doc {
         IRect::full(self.width(), self.height())
     }
 
-    /// 改图（后台线程还拿着这张图时先复制一份）
+    /// 改图（查看器或后台线程还拿着这张图时先复制一份）
     pub fn image_mut(&mut self) -> &mut RgbaImage {
         Arc::make_mut(&mut self.image)
     }
