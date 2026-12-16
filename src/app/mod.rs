@@ -39,6 +39,7 @@ use crate::viewer::view::View;
 /// 后台任务（复制、粘贴、删除、保存）回报给界面
 pub(crate) enum Notice {
     Toast(String),
+    Appearance(u64, crate::settings::Appearance),
     OpenPath(PathBuf),
     Pasted(Box<crate::decode::Decoded>),
     Saved(PathBuf),
@@ -116,6 +117,9 @@ pub struct App {
     pub(crate) settings: Settings,
     /// 上次读进来或存过的设置：存的时候只写和它不一样的项（多窗口时别的窗口存过的照留）
     saved_settings: Settings,
+    /// 失焦后再回来才读外观。旧请求晚于新请求或本地保存时丢弃。
+    lost_focus: bool,
+    appearance_epoch: u64,
     /// 在接收别的实例转来的图片（单窗口模式）
     serving: bool,
     pub(crate) loader: Loader,
@@ -472,6 +476,8 @@ impl App {
         let window = settings.window;
         let mut app = Self {
             saved_settings: settings.clone(),
+            lost_focus: false,
+            appearance_epoch: 0,
             serving: false,
             settings,
             loader,
@@ -604,6 +610,7 @@ impl App {
 
     /// 存设置：只写这个窗口改过的项
     pub(crate) fn save_settings(&mut self) {
+        self.appearance_epoch += 1;
         self.settings.save(&self.saved_settings);
         self.saved_settings = self.settings.clone();
     }
@@ -612,6 +619,16 @@ impl App {
         while let Ok(n) = self.rx.try_recv() {
             match n {
                 Notice::Toast(t) => self.show_toast(t),
+                Notice::Appearance(epoch, appearance) => {
+                    if epoch == self.appearance_epoch && !self.lost_focus && !self.settings.single_instance && self.settings_page.is_none() {
+                        let before = self.settings.clone();
+                        appearance.sync(&mut self.settings, &mut self.saved_settings);
+                        if self.settings != before {
+                            self.apply_settings(ctx, &before);
+                            ctx.request_repaint();
+                        }
+                    }
+                }
                 Notice::OpenPath(p) => self.open_path(p, ctx),
                 Notice::Pasted(d) => self.show_pasted(*d),
                 Notice::Remote(r) => {
@@ -799,6 +816,17 @@ impl eframe::App for EframeApp {
 impl App {
     /// 每帧交给 egui 之前（开发脚本注入输入）
     pub(crate) fn inject_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        for event in &raw.events {
+            if let egui::Event::WindowFocused(focused) = event {
+                if !focused {
+                    self.lost_focus = true;
+                } else if std::mem::take(&mut self.lost_focus) && !self.settings.single_instance && self.settings_page.is_none() {
+                    self.appearance_epoch += 1;
+                    let epoch = self.appearance_epoch;
+                    self.spawn(move || crate::settings::Appearance::read().map(|look| Notice::Appearance(epoch, look)));
+                }
+            }
+        }
         self.script.inject(ctx, raw, self.cur.as_ref().filter(|c| !c.clipboard).map(|c| c.path.as_path()));
     }
 
@@ -921,6 +949,29 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stale_appearance_cannot_override_newer_changes_or_an_open_settings_window() {
+        use crate::settings::{Appearance, Settings, ThemeMode};
+        let ctx = egui::Context::default();
+        let settings = Settings { single_instance: false, ask_default_app: false, ..Default::default() };
+        let mut app = super::App::new(settings.clone(), super::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let other = Settings { theme: ThemeMode::Dark, ..settings };
+        let look: Appearance = serde_json::from_value(serde_json::to_value(other).unwrap()).unwrap();
+        app.appearance_epoch = 2;
+        app.tx.send(super::Notice::Appearance(1, look)).unwrap();
+        app.poll_notices(&ctx);
+        assert_eq!(app.settings.theme, ThemeMode::System);
+        app.open_settings(None);
+        app.tx.send(super::Notice::Appearance(2, look)).unwrap();
+        app.poll_notices(&ctx);
+        assert_eq!(app.settings.theme, ThemeMode::System);
+        app.settings_page = None;
+        app.tx.send(super::Notice::Appearance(2, look)).unwrap();
+        app.poll_notices(&ctx);
+        assert_eq!(app.settings.theme, ThemeMode::Dark);
+        assert_eq!(app.saved_settings.theme, ThemeMode::Dark);
+    }
+
     /// 按下 key（带 Ctrl / Cmd）后再画一帧，返回 egui 的整体界面缩放
     fn zoom_after(ctx: &egui::Context, key: egui::Key) -> f32 {
         let press = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };

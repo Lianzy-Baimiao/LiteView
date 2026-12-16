@@ -362,6 +362,36 @@ impl Default for Settings {
     }
 }
 
+/// 多窗口只跟随已保存的外观。配置解析失败时保留窗口当前值。
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+pub(crate) struct Appearance {
+    theme: ThemeMode,
+    language: Language,
+    accent: Option<[u8; 3]>,
+}
+
+impl Appearance {
+    pub(crate) fn read() -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(file()).ok()?).ok()
+    }
+
+    /// 同步时一起更新保存基线，避免本窗口下次保存把刚读到的旧值写回另一个窗口。
+    pub(crate) fn sync(self, current: &mut Settings, saved: &mut Settings) {
+        if current.theme == saved.theme {
+            current.theme = self.theme;
+            saved.theme = self.theme;
+        }
+        if current.language == saved.language {
+            current.language = self.language;
+            saved.language = self.language;
+        }
+        if current.accent == saved.accent {
+            current.accent = self.accent;
+            saved.accent = self.accent;
+        }
+    }
+}
+
 impl Settings {
     pub(crate) fn redact_rgb(&self) -> [u8; 3] {
         let [r, g, b, _] = self.color1;
@@ -718,6 +748,30 @@ mod tests {
 
     fn read(p: &Path) -> Settings {
         Settings::parse(&std::fs::read_to_string(p).unwrap()).unwrap().0
+    }
+
+    #[test]
+    fn refocusing_imports_saved_appearance_and_keeps_local_edits_and_window_state() {
+        let mut saved = Settings { single_instance: false, ..Settings::default() };
+        let mut current = Settings { theme: ThemeMode::Light, ..saved.clone() };
+        let other = Settings {
+            theme: ThemeMode::Dark,
+            language: Language::En,
+            accent: Some([15, 24, 33]),
+            window: WindowState { maximized: true, ..saved.window },
+            ..saved.clone()
+        };
+        let appearance: Appearance = serde_json::from_value(serde_json::to_value(&other).unwrap()).unwrap();
+        appearance.sync(&mut current, &mut saved);
+        assert_eq!(current.theme, ThemeMode::Light);
+        assert_eq!(saved.theme, ThemeMode::System);
+        assert_eq!((current.language, current.accent), (other.language, other.accent));
+        assert_eq!(current.window, saved.window);
+        let newer = Settings { language: Language::ZhCn, accent: None, ..other };
+        let written = merge(&newer, &saved, &current);
+        assert_eq!(written.theme, ThemeMode::Light);
+        assert_eq!((written.language, written.accent), (Language::ZhCn, None));
+        assert!(written.window.maximized);
     }
 
     #[test]
