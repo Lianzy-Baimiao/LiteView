@@ -5,7 +5,7 @@ use std::sync::Arc;
 use egui::{Pos2, Rect, pos2, vec2};
 use image::RgbaImage;
 
-use super::{Drag, Editor, Floating, Tool};
+use super::{Drag, Editor, Floating, FloatingOrigin, Tool};
 use crate::app::{App, Dialog};
 use crate::editor::history::Saved;
 use crate::editor::stroke::Effect;
@@ -34,6 +34,17 @@ fn float_size(f: &Floating) -> (u32, u32) {
 fn float_pixels(f: &Floating) -> Arc<RgbaImage> {
     let (w, h) = float_size(f);
     if (w, h) == f.image.dimensions() { f.image.clone() } else { Arc::new(crate::editor::resample::resize_image(&f.image, w, h)) }
+}
+
+impl FloatingOrigin {
+    fn commit(self, doc: &mut crate::editor::history::Doc, original: Arc<RgbaImage>) {
+        match self {
+            Self::Tiles(saved) => {
+                doc.commit(saved, false);
+            }
+            Self::EntireCanvas => doc.commit_canvas(original),
+        }
+    }
 }
 
 impl App {
@@ -66,34 +77,49 @@ impl App {
         let (x, y) = (f.rect.min.x.round() as i64, f.rect.min.y.round() as i64);
         let c = |v: i64, m: i64| v.clamp(0, m) as u32;
         let dest = IRect::new(c(x, w), c(y, h), c(x + i64::from(img.width()), w), c(y + i64::from(img.height()), h));
-        let mut saved = f.saved;
-        saved.touch(&ed.doc.image, dest);
-        let changed = ops::composite(ed.doc.image_mut(), &img, x, y);
-        ed.doc.mark(changed);
-        ed.doc.commit(saved, false);
+        let mut origin = f.origin;
+        if let FloatingOrigin::Tiles(saved) = &mut origin {
+            saved.touch(&ed.doc.image, dest);
+        }
+        if !dest.is_empty() {
+            ops::composite(ed.doc.image_mut(), &img, x, y);
+            ed.doc.mark(dest);
+        }
+        origin.commit(&mut ed.doc, f.image);
         ed.sel = (!dest.is_empty()).then_some(dest);
     }
 
     /// 拿起选区里的像素（变成浮动选区），原处清空
     pub(crate) fn lift(&mut self, ed: &mut Editor) {
         let Some(r) = ed.sel else { return };
-        let image = Arc::new(ops::extract(&ed.doc.image, r));
-        let mut saved = Saved::default();
-        saved.touch(&ed.doc.image, r);
         let color = ed.clear_color(&self.settings);
-        ops::fill_rect(ed.doc.image_mut(), r, color);
+        let (image, origin) = if r == ed.doc.full() {
+            let cleared = RgbaImage::from_pixel(r.width(), r.height(), image::Rgba(color));
+            let original = std::mem::replace(&mut ed.doc.image, Arc::new(cleared));
+            (original, FloatingOrigin::EntireCanvas)
+        } else {
+            let image = Arc::new(ops::extract(&ed.doc.image, r));
+            let mut saved = Saved::default();
+            saved.touch(&ed.doc.image, r);
+            ops::fill_rect(ed.doc.image_mut(), r, color);
+            (image, FloatingOrigin::Tiles(saved))
+        };
         ed.doc.mark(r);
-        ed.floating = Some(Floating { image, rect: irect_to_rect(r), saved, tex: None });
+        ed.floating = Some(Floating { image, rect: irect_to_rect(r), origin, tex: None });
     }
 
     /// 撤销拿起 / 粘贴：恢复原样
     fn drop_floating(&mut self, ed: &mut Editor) {
-        if let Some(f) = ed.floating.take()
-            && !f.saved.is_empty()
-        {
-            let d = f.saved.restore(ed.doc.image_mut());
-            ed.doc.mark(d);
-        }
+        let Some(f) = ed.floating.take() else { return };
+        let dirty = match f.origin {
+            FloatingOrigin::Tiles(saved) if saved.is_empty() => return,
+            FloatingOrigin::Tiles(saved) => saved.restore(ed.doc.image_mut()),
+            FloatingOrigin::EntireCanvas => {
+                ed.doc.image = f.image;
+                ed.doc.full()
+            }
+        };
+        ed.doc.mark(dirty);
     }
 
     pub(crate) fn edit_undo(&mut self, ed: &mut Editor) {
@@ -141,7 +167,7 @@ impl App {
         let img = if let Some(f) = &ed.floating {
             float_pixels(f)
         } else if let Some(r) = ed.sel {
-            Arc::new(ops::extract(&ed.doc.image, r))
+            if r == ed.doc.full() { ed.doc.image.clone() } else { Arc::new(ops::extract(&ed.doc.image, r)) }
         } else {
             ed.copied_rev = Some(ed.doc.rev);
             ed.doc.image.clone()
@@ -164,9 +190,12 @@ impl App {
 
     /// 删除选区：有透明通道时变透明，否则填辅色
     pub(crate) fn edit_delete(&mut self, ed: &mut Editor) {
+        if ed.floating.is_none() && ed.sel == Some(ed.doc.full()) {
+            self.lift(ed);
+        }
         if let Some(f) = ed.floating.take() {
             // 拿起的：原处清空记成一步；粘贴的：直接丢掉
-            ed.doc.commit(f.saved, false);
+            f.origin.commit(&mut ed.doc, f.image);
             ed.sel = None;
             return;
         }
@@ -200,7 +229,7 @@ impl App {
             let c = self.screen_to_image(ed, self.canvas.center());
             pos2((c.x - w / 2.0).clamp(0.0, (dw - w).max(0.0)).round(), (c.y - h / 2.0).clamp(0.0, (dh - h).max(0.0)).round())
         };
-        ed.floating = Some(Floating { image, rect: Rect::from_min_size(min, vec2(w, h)), saved: Saved::default(), tex: None });
+        ed.floating = Some(Floating { image, rect: Rect::from_min_size(min, vec2(w, h)), origin: FloatingOrigin::Tiles(Saved::default()), tex: None });
         ed.sel = None;
         ed.tool = Tool::Select;
     }

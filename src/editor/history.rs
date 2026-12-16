@@ -239,6 +239,16 @@ impl Doc {
         true
     }
 
+    /// 全选移动或删除后，直接用拿起时的原画布作为撤销步骤。
+    pub(crate) fn commit_canvas(&mut self, original: Arc<RgbaImage>) {
+        debug_assert_eq!(self.image.dimensions(), original.dimensions());
+        if self.image == original {
+            self.image = original;
+        } else {
+            self.push(Change::Whole(original), false);
+        }
+    }
+
     /// 整张图换成新的（裁剪、调整大小、旋转翻转）
     pub fn replace(&mut self, image: RgbaImage) {
         let resized = image.dimensions() != self.image.dimensions();

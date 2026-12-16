@@ -221,6 +221,45 @@ mod tests {
     }
 
     #[test]
+    fn whole_selection_shares_undo_pixels_and_restores_the_canvas_on_cancel() {
+        use std::sync::Arc;
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let source = RgbaImage::from_fn(13, 7, |x, y| image::Rgba([x as u8, y as u8, 27, 255]));
+        app.show_pasted(crate::decode::from_rgba(source, "PNG"));
+        app.enter_edit(Tool::Select);
+        let mut ed = app.editor.take().unwrap();
+        let original = ed.doc.image.clone();
+        app.edit_select_all(&mut ed);
+        app.lift(&mut ed);
+        assert!(Arc::ptr_eq(&ed.floating.as_ref().unwrap().image, &original));
+        app.edit_undo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &original));
+        app.edit_select_all(&mut ed);
+        app.lift(&mut ed);
+        app.commit_floating(&mut ed);
+        assert!(!ed.modified() && !ed.doc.can_undo());
+        app.lift(&mut ed);
+        let f = ed.floating.as_mut().unwrap();
+        f.rect = Rect::from_min_size(pos2(-2.0, 1.0), vec2(8.0, 5.0));
+        app.commit_floating(&mut ed);
+        let scaled = crate::editor::resample::resize_image(&original, 8, 5);
+        assert_eq!(ed.doc.image.get_pixel(0, 1), scaled.get_pixel(2, 0));
+        assert_eq!(ed.doc.history_bytes(), original.len());
+        let moved = ed.doc.image.clone();
+        app.edit_undo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &original));
+        app.edit_redo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &moved));
+        app.edit_select_all(&mut ed);
+        app.edit_delete(&mut ed);
+        assert!(ed.doc.image.pixels().all(|p| p.0 == ed.clear_color(&app.settings)));
+        app.edit_undo(&mut ed);
+        assert!(Arc::ptr_eq(&ed.doc.image, &moved));
+    }
+
+    #[test]
     fn leaving_a_copied_clipboard_document_keeps_its_pixels_and_alpha() {
         use std::sync::Arc;
         let ctx = egui::Context::default();

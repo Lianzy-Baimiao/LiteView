@@ -8,7 +8,7 @@ use super::{Drag, Editor, Tool};
 use crate::app::App;
 use crate::i18n::tr;
 use crate::ui::theme;
-use crate::viewer::texture::paint_checker;
+use crate::viewer::texture::{self, Tile, paint_checker};
 use crate::viewer::view::{View, WHEEL_STEP, snap, wheel_lines};
 
 /// 黑白两色的虚线框：在任何背景上都看得见
@@ -32,15 +32,37 @@ fn ring(painter: &Painter, c: Pos2, r: f32) {
     painter.circle_stroke(c, r - 0.25, Stroke::new(1.0, Color32::WHITE));
 }
 
-/// 浮动选区的纹理（超过显卡上限时先缩小）
-fn floating_texture(ctx: &egui::Context, img: &image::RgbaImage) -> egui::TextureHandle {
-    let max = ctx.input(|i| i.max_texture_side) as u32;
-    let mut small: Option<image::RgbaImage> = None;
-    while let Some(s) = small.as_ref().or(Some(img)).filter(|s| s.width() > max || s.height() > max) {
-        small = Some(crate::decode::halve(s));
+pub(crate) enum FloatingTexture {
+    Single(egui::TextureHandle),
+    Visible(Vec<Tile>),
+}
+
+impl FloatingTexture {
+    fn new(ctx: &egui::Context, img: &image::RgbaImage) -> Self {
+        let max = ctx.input(|i| i.max_texture_side) as u32;
+        if texture::use_visible_tiles(img) && img.width().max(img.height()) <= max {
+            return Self::Visible(Vec::new());
+        }
+        let mut small: Option<image::RgbaImage> = None;
+        while let Some(s) = small.as_ref().or(Some(img)).filter(|s| s.width() > max || s.height() > max) {
+            small = Some(crate::decode::halve(s));
+        }
+        let src = small.as_ref().unwrap_or(img);
+        Self::Single(ctx.load_texture("edit-floating", texture::region(src, 0, 0, src.width(), src.height()), egui::TextureOptions::LINEAR))
     }
-    let src = small.as_ref().unwrap_or(img);
-    ctx.load_texture("edit-floating", crate::viewer::texture::region(src, 0, 0, src.width(), src.height()), egui::TextureOptions::LINEAR)
+
+    fn paint(&mut self, painter: &Painter, img: &image::RgbaImage, rect: Rect) {
+        match self {
+            Self::Single(tex) => {
+                painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            Self::Visible(tiles) => {
+                let area = texture::visible_pixels(rect, painter.clip_rect(), Default::default(), img.width(), img.height());
+                texture::sync_visible_tiles(tiles, painter.ctx(), "edit-floating", img, area, false);
+                texture::paint_tiles(painter, tiles, img.dimensions(), rect, Default::default());
+            }
+        }
+    }
 }
 
 impl App {
@@ -122,21 +144,16 @@ impl App {
 
     /// 叠加层：浮动选区、选区、框选打码的框、圆圈光标、调整大小时的提示
     fn edit_overlay(&mut self, ctx: &egui::Context, painter: &Painter, ed: &mut Editor) {
-        if let Some(f) = &mut ed.floating
-            && f.tex.is_none()
+        let to_screen = |ed: &Editor, r: Rect| Rect::from_min_max(self.image_to_screen(ed, r.min), self.image_to_screen(ed, r.max));
+        if let Some(sr) = ed.floating.as_ref().map(|f| to_screen(ed, f.rect))
+            && let Some(f) = &mut ed.floating
         {
-            f.tex = Some(floating_texture(ctx, &f.image));
-        }
-        let to_screen = |app: &Self, r: Rect| Rect::from_min_max(app.image_to_screen(ed, r.min), app.image_to_screen(ed, r.max));
-        if let Some(f) = &ed.floating
-            && let Some(tex) = &f.tex
-        {
-            let sr = to_screen(self, f.rect);
-            painter.image(tex.id(), sr, Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+            let tex = f.tex.get_or_insert_with(|| FloatingTexture::new(ctx, &f.image));
+            tex.paint(painter, &f.image, sr);
             dashed_rect(painter, sr);
             paint_handles(painter, sr);
         } else if let Some(s) = ed.sel {
-            let sr = to_screen(self, super::ops::irect_to_rect(s));
+            let sr = to_screen(ed, super::ops::irect_to_rect(s));
             dashed_rect(painter, sr);
             if ed.tool == Tool::Select {
                 paint_handles(painter, sr);
@@ -146,7 +163,7 @@ impl App {
             && let Some(c) = ed.cursor
         {
             let r = super::pointer::select_rect(*a, c, false, ed.doc.width(), ed.doc.height());
-            dashed_rect(painter, to_screen(self, super::ops::irect_to_rect(r)));
+            dashed_rect(painter, to_screen(ed, super::ops::irect_to_rect(r)));
         }
         self.shape_overlay(ctx, painter, ed);
         self.text_ui(ctx, painter, ed);

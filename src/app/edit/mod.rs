@@ -51,9 +51,15 @@ pub(crate) struct Floating {
     pub image: Arc<RgbaImage>,
     /// 在图上的位置（图片像素，可以超出图片）
     pub rect: egui::Rect,
-    /// 拿起时清空原处之前的块（粘贴的为空）；放下时与贴上去的一起记成一步
-    pub saved: Saved,
-    pub tex: Option<egui::TextureHandle>,
+    pub origin: FloatingOrigin,
+    pub tex: Option<canvas::FloatingTexture>,
+}
+
+pub(crate) enum FloatingOrigin {
+    /// 拿起前的图块，粘贴时为空。
+    Tiles(Saved),
+    /// 全选时 image 同时就是清空之前的画布，无需再存所有图块。
+    EntireCanvas,
 }
 
 pub(crate) enum Drag {
