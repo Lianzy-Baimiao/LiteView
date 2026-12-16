@@ -255,11 +255,27 @@ pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decode
 }
 
 pub fn decode_file(path: &Path, opts: &Options) -> Result<Decoded, Error> {
-    let file = std::fs::File::open(path).map_err(io_error)?;
-    let size = file.metadata().map_err(io_error)?.len();
-    let data = read_image_source(file, size, opts.max_source)?;
+    decode_file_while_active(path, opts, || true).expect("always active")
+}
+
+/// 读文件、像素解码、生成缩小层之间可以取消。取消的任务不作为文件错误缓存。
+pub(crate) fn decode_file_while_active(path: &Path, opts: &Options, active: impl Fn() -> bool) -> Option<Result<Decoded, Error>> {
+    let read = || {
+        let file = std::fs::File::open(path).map_err(io_error)?;
+        let size = file.metadata().map_err(io_error)?.len();
+        read_image_source(file, size, opts.max_source)
+    };
+    let data = match read() {
+        Ok(data) => data,
+        Err(e) => return Some(Err(e)),
+    };
+    if !active() {
+        return None;
+    }
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    decode_bytes(&data, &ext, opts)
+    let decoded = decode_pixels(&data, &ext, opts);
+    drop(data);
+    active().then(|| finish(decoded?, opts))
 }
 
 fn read_image_source(mut file: impl Read, size: u64, limit: u64) -> Result<Vec<u8>, Error> {
@@ -290,6 +306,10 @@ fn read_image_source(mut file: impl Read, size: u64, limit: u64) -> Result<Vec<u
 }
 
 pub fn decode_bytes(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, Error> {
+    finish(decode_pixels(data, ext, opts)?, opts)
+}
+
+fn decode_pixels(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, Error> {
     if data.len() as u64 > opts.max_source {
         return Err(Error::TooLarge { width: 0, height: 0 });
     }
@@ -297,6 +317,10 @@ pub fn decode_bytes(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, E
     let mut d = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_kind(data, kind, opts)))
         .unwrap_or_else(|_| Err(Error::Corrupt("decoder panicked".into())))?;
     d.info.file_size = data.len() as u64;
+    Ok(d)
+}
+
+fn finish(mut d: Decoded, opts: &Options) -> Result<Decoded, Error> {
     d.info.translucent = d.info.has_alpha && d.first_frame().is_some_and(has_translucent_pixels);
     if opts.pyramid
         && let Content::Still { image, levels } = &mut d.content

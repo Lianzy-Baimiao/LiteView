@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -74,46 +75,58 @@ enum Kind {
     Preload,
 }
 
-#[derive(Clone)]
 struct Job {
     path: PathBuf,
     kind: Kind,
-    generation: u64,
     /// Shrink 用的原图
     decoded: Option<Arc<Decoded>>,
+    cancelled: AtomicBool,
 }
 
-/// 解码中、或已解完等界面取走的任务
-struct Busy {
-    path: PathBuf,
-    kind: Kind,
-    generation: u64,
+impl Job {
+    fn new(path: PathBuf, kind: Kind, decoded: Option<Arc<Decoded>>) -> Self {
+        Self { path, kind, decoded, cancelled: AtomicBool::new(false) }
+    }
+
+    fn active(&self) -> bool {
+        !self.cancelled.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Default)]
 struct Queue {
     jobs: VecDeque<Job>,
-    busy: Vec<Busy>,
+    /// 解码中或已完成等界面取走。用任务本身区分同一路径的不同请求。
+    busy: Vec<Arc<Job>>,
     stopped: bool,
     target: Option<Target>,
 }
 
 impl Queue {
     /// 这一版文件已经在排队解码、或解码中（缩小不算）
-    fn decoding(&self, path: &Path, generation: u64) -> bool {
-        let same = |p: &Path, k: Kind, g: u64| p == path && k != Kind::Shrink && g == generation;
-        self.jobs.iter().any(|j| same(&j.path, j.kind, j.generation)) || self.busy.iter().any(|b| same(&b.path, b.kind, b.generation))
+    fn decoding(&self, path: &Path) -> bool {
+        let same = |job: &Job| job.path == path && job.kind != Kind::Shrink && job.active();
+        self.jobs.iter().any(same) || self.busy.iter().any(|b| same(b))
+    }
+
+    fn cancel(&mut self, discard: impl Fn(&Job) -> bool) {
+        self.jobs.retain(|j| !discard(j));
+        for job in &self.busy {
+            if discard(job) {
+                job.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
     /// 下一个能开始的任务：当前图随时；缩小在没有别的后台任务时；预读在什么都不忙时
-    fn take(&mut self) -> Option<Job> {
+    fn take(&mut self) -> Option<Arc<Job>> {
         let background = self.busy.iter().any(|b| b.kind != Kind::Current);
         let find = |k: Kind| self.jobs.iter().position(|j| j.kind == k);
         let i = find(Kind::Current)
             .or_else(|| if background { None } else { find(Kind::Shrink) })
             .or_else(|| if self.busy.is_empty() { find(Kind::Preload) } else { None })?;
-        let job = self.jobs.remove(i)?;
-        self.busy.push(Busy { path: job.path.clone(), kind: job.kind, generation: job.generation });
+        let job = Arc::new(self.jobs.remove(i)?);
+        self.busy.push(job.clone());
         Some(job)
     }
 }
@@ -127,9 +140,7 @@ struct Shared {
 
 /// 解码线程交回的结果
 struct Done {
-    path: PathBuf,
-    kind: Kind,
-    generation: u64,
+    job: Arc<Job>,
     /// 完整解码（Shrink 没有）
     full: Option<Loaded>,
     /// 缩略图是按哪个 Target 做的（None = 还不知道窗口大小，没做）
@@ -140,7 +151,14 @@ struct Done {
 type Output = (Option<Loaded>, Option<Target>, Option<Arc<Preview>>);
 
 fn work(job: &Job, target: Option<Target>, ctx: Option<&egui::Context>, opts: &Options) -> Output {
-    let full = job.decoded.is_none().then(|| decode::decode_file(&job.path, opts).map(Arc::new));
+    let full = if job.decoded.is_none() && job.active() {
+        decode::decode_file_while_active(&job.path, opts, || job.active()).map(|result| result.map(Arc::new))
+    } else {
+        None
+    };
+    if !job.active() {
+        return (None, None, None);
+    }
     complete(job, target, ctx, full)
 }
 
@@ -188,10 +206,8 @@ fn worker(shared: &Shared, tx: &Sender<Done>) {
             _ => (Some(Err(Error::Corrupt("decoder panicked".into()))), None, None),
         });
         log::debug!("{:?} {} 用时 {:.1} ms", job.kind, job.path.display(), t.elapsed().as_secs_f64() * 1000.0);
-        let Job { path, kind, generation, decoded } = job;
-        drop(decoded);
         // 界面取走结果时才算完成（busy 里一直留着），所以同一张不会被重复解码
-        if tx.send(Done { path, kind, generation, full, evaluated, preview }).is_err() {
+        if tx.send(Done { job, full, evaluated, preview }).is_err() {
             return;
         }
         if let Some(ctx) = &ctx {
@@ -228,8 +244,6 @@ pub struct Loader {
     /// 预读的前后几张，按顺序（越靠前越先保留）
     neighbors: Vec<PathBuf>,
     target: Option<Target>,
-    /// 文件变了 / 换了内容：之前开始的解码结果作废
-    generations: HashMap<PathBuf, u64>,
     budget: usize,
     /// 收到了新结果，下次 poll 时整理缓存
     dirty: bool,
@@ -258,7 +272,7 @@ impl Loader {
             let (shared, tx) = (shared.clone(), tx.clone());
             std::thread::Builder::new().name(format!("decode-{i}")).spawn(move || worker(&shared, &tx)).expect("spawn decode thread");
         }
-        Self { shared, rx, cache: HashMap::new(), current: None, neighbors: Vec::new(), target: None, generations: HashMap::new(), budget, dirty: false, wake_pending: false, pinned: None }
+        Self { shared, rx, cache: HashMap::new(), current: None, neighbors: Vec::new(), target: None, budget, dirty: false, wake_pending: false, pinned: None }
     }
 
     /// 界面建好后告诉解码线程，解完时让界面重绘
@@ -284,10 +298,6 @@ impl Loader {
         }
     }
 
-    fn generation(&self, path: &Path) -> u64 {
-        self.generations.get(path).copied().unwrap_or(0)
-    }
-
     /// 把解码线程送回来的结果收进缓存；返回收到了完整解码的图
     fn drain(&mut self) -> Vec<PathBuf> {
         let mut done = Vec::new();
@@ -295,17 +305,16 @@ impl Loader {
         while let Ok(d) = self.rx.try_recv() {
             any = true;
             let mut q = self.shared.queue.lock().expect("lock");
-            if let Some(i) = q.busy.iter().position(|b| b.path == d.path && b.kind == d.kind && b.generation == d.generation) {
-                q.busy.remove(i);
-            }
+            q.busy.retain(|job| !Arc::ptr_eq(job, &d.job));
             drop(q);
-            if d.generation != self.generation(&d.path) {
+            if !d.job.active() {
                 continue;
             }
+            let path = &d.job.path;
             let entry = match d.full {
-                Some(_) => self.cache.entry(d.path.clone()).or_default(),
+                Some(_) => self.cache.entry(path.clone()).or_default(),
                 // 缩小完成时图已经不要了
-                None => match self.cache.get_mut(&d.path) {
+                None => match self.cache.get_mut(path) {
                     Some(e) => e,
                     None => continue,
                 },
@@ -316,7 +325,7 @@ impl Loader {
             }
             if let Some(full) = d.full {
                 entry.full = Some(full);
-                done.push(d.path);
+                done.push(path.clone());
             }
             self.dirty = true;
         }
@@ -331,6 +340,8 @@ impl Loader {
     pub fn request(&mut self, path: &Path) -> Option<Loaded> {
         if self.current.as_deref() != Some(path) {
             self.pinned = None;
+            // 命中缓存时也要撤下排队的上一张。仍需要的邻图由 preload 按新顺序接管。
+            self.shared.queue.lock().expect("lock").jobs.retain(|j| j.kind != Kind::Current);
         }
         self.current = Some(path.to_path_buf());
         self.drain();
@@ -364,11 +375,10 @@ impl Loader {
     }
 
     fn decode_now(&mut self, path: &Path) {
-        let generation = self.generation(path);
         let mut q = self.shared.queue.lock().expect("lock");
         q.jobs.retain(|j| j.kind != Kind::Current && !(j.path == path && j.kind == Kind::Preload));
-        if !q.decoding(path, generation) {
-            q.jobs.push_front(Job { path: path.to_path_buf(), kind: Kind::Current, generation, decoded: None });
+        if !q.decoding(path) {
+            q.jobs.push_front(Job::new(path.to_path_buf(), Kind::Current, None));
             self.shared.cv.notify_all();
         }
     }
@@ -400,15 +410,11 @@ impl Loader {
         let missing: Vec<&PathBuf> = self.neighbors.iter().filter(|p| !self.cache.get(*p).is_some_and(|e| e.ready_for(target))).collect();
         let mut q = self.shared.queue.lock().expect("lock");
         let keep = |p: &PathBuf| self.current.as_ref() == Some(p) || self.neighbors.contains(p);
-        q.jobs.retain(|j| match j.kind {
-            Kind::Current => true,
-            Kind::Shrink => keep(&j.path),
-            Kind::Preload => false,
-        });
+        q.cancel(|j| !keep(&j.path));
+        q.jobs.retain(|j| j.kind != Kind::Preload);
         for p in missing {
-            let generation = self.generation(p);
-            if !q.decoding(p, generation) {
-                q.jobs.push_back(Job { path: p.clone(), kind: Kind::Preload, generation, decoded: None });
+            if !q.decoding(p) {
+                q.jobs.push_back(Job::new(p.clone(), Kind::Preload, None));
             }
         }
         self.shared.cv.notify_all();
@@ -450,12 +456,11 @@ impl Loader {
             return;
         }
         let mut q = self.shared.queue.lock().expect("lock");
-        q.jobs.retain(|j| j.kind == Kind::Current || !evicted.contains(&j.path));
+        q.cancel(|j| j.kind != Kind::Current && evicted.contains(&j.path));
         for (path, d) in shrink {
-            let queued = q.jobs.iter().any(|j| j.kind == Kind::Shrink && j.path == path) || q.busy.iter().any(|b| b.kind == Kind::Shrink && b.path == path);
+            let queued = q.jobs.iter().any(|j| j.kind == Kind::Shrink && j.path == path) || q.busy.iter().any(|b| b.active() && b.kind == Kind::Shrink && b.path == path);
             if !evicted.contains(&path) && !queued {
-                let generation = self.generations.get(&path).copied().unwrap_or(0);
-                q.jobs.push_back(Job { path, kind: Kind::Shrink, generation, decoded: Some(d) });
+                q.jobs.push_back(Job::new(path, Kind::Shrink, Some(d)));
             }
         }
     }
@@ -466,7 +471,7 @@ impl Loader {
         self.pinned = None;
         self.neighbors.clear();
         self.cache.clear();
-        self.shared.queue.lock().expect("lock").jobs.clear();
+        self.shared.queue.lock().expect("lock").cancel(|_| true);
     }
 
     /// 放进已解码好的结果（保存、改名后沿用），它就是当前图
@@ -482,8 +487,7 @@ impl Loader {
             self.pinned = None;
         }
         self.cache.remove(path);
-        *self.generations.entry(path.to_path_buf()).or_default() += 1;
-        self.shared.queue.lock().expect("lock").jobs.retain(|job| job.path != path);
+        self.shared.queue.lock().expect("lock").cancel(|job| job.path == path);
     }
 
     /// 取回解码完成的结果并整理缓存；返回这次收到了哪些图的完整解码。
@@ -508,7 +512,7 @@ impl Drop for Loader {
     fn drop(&mut self) {
         let mut queue = self.shared.queue.lock().expect("lock");
         queue.stopped = true;
-        queue.jobs.clear();
+        queue.cancel(|_| true);
         self.shared.cv.notify_all();
     }
 }
@@ -533,15 +537,15 @@ mod tests {
         (l, tx)
     }
 
-    fn take(l: &Loader) -> Option<Job> {
+    fn take(l: &Loader) -> Option<Arc<Job>> {
         l.shared.queue.lock().unwrap().take()
     }
 
     /// 像解码线程一样做完一个任务（解码结果由测试给出）；有 target 时也做缩略图
-    fn finish(tx: &Sender<Done>, job: &Job, full: Loaded, target: Option<Target>) {
+    fn finish(tx: &Sender<Done>, job: &Arc<Job>, full: Loaded, target: Option<Target>) {
         let ctx = egui::Context::default();
         let (full, evaluated, preview) = complete(job, target, Some(&ctx), job.decoded.is_none().then_some(full));
-        tx.send(Done { path: job.path.clone(), kind: job.kind, generation: job.generation, full, evaluated, preview }).unwrap();
+        tx.send(Done { job: job.clone(), full, evaluated, preview }).unwrap();
     }
 
     fn red(l: &Loader, p: &Path) -> Option<u8> {
@@ -662,6 +666,46 @@ mod tests {
     }
 
     #[test]
+    fn cached_navigation_discards_queued_and_in_flight_work_outside_the_new_range() {
+        let (mut loader, tx) = manual();
+        let (a, b, c) = (PathBuf::from("a.png"), PathBuf::from("b.png"), PathBuf::from("c.png"));
+        loader.insert(&a, still(3, 3, 1));
+        loader.request(&b);
+        let old = take(&loader).unwrap();
+        loader.request(&c);
+        assert!(loader.request(&a).is_some());
+        loader.preload(&[]);
+        assert!(take(&loader).is_none());
+        assert!(!old.active());
+        // 回到同一文件，过期结果不会占用新请求的位置或覆盖新像素。
+        loader.request(&b);
+        let new = take(&loader).unwrap();
+        finish(&tx, &old, still(3, 3, 10), None);
+        assert!(loader.poll().is_empty());
+        assert!(loader.request(&b).is_none());
+        assert!(take(&loader).is_none());
+        finish(&tx, &new, still(3, 3, 20), None);
+        assert_eq!(loader.poll(), std::slice::from_ref(&b));
+        assert_eq!(red(&loader, &b), Some(20));
+    }
+
+    #[test]
+    fn neighbors_in_range_continue_but_release_discards_unread_results() {
+        let (mut loader, tx) = manual();
+        let (a, b) = (PathBuf::from("a.png"), PathBuf::from("b.png"));
+        loader.request(&a);
+        let job = take(&loader).unwrap();
+        loader.request(&b);
+        loader.preload(std::slice::from_ref(&a));
+        assert!(job.active());
+        finish(&tx, &job, still(4, 2, 1), None);
+        loader.release();
+        assert!(!job.active());
+        assert!(loader.poll().is_empty());
+        assert!(loader.background_idle());
+    }
+
+    #[test]
     fn over_budget_drops_the_farthest_neighbor_first() {
         let (mut l, tx) = manual();
         // 「原始大小」：不做缩略图，邻居留原图
@@ -683,9 +727,9 @@ mod tests {
     #[test]
     fn current_image_first_and_one_background_job_at_a_time() {
         let mut q = Queue::default();
-        let job = |p: &str, kind| Job { path: p.into(), kind, generation: 0, decoded: None };
+        let job = |p: &str, kind| Job::new(p.into(), kind, None);
         q.jobs.extend([job("p1", Kind::Preload), job("p2", Kind::Preload), job("s", Kind::Shrink), job("c", Kind::Current)]);
-        let path = |j: Option<Job>| j.map(|j| j.path);
+        let path = |j: Option<Arc<Job>>| j.map(|j| j.path.clone());
         assert_eq!(path(q.take()), Some("c".into()));
         // 当前图在解：缩小可以同时做，预读要等
         assert_eq!(path(q.take()), Some("s".into()));
