@@ -206,8 +206,6 @@ pub struct App {
     pub(crate) dock_popup: bool,
     /// 按住翻页
     pub(crate) flip: flip::Flip,
-    /// 窗口中间的翻页提示（已回到第一张、已经是最后一张……）
-    pub(crate) notice: Option<(String, Instant)>,
     /// 设置窗口开着时是哪一页
     pub(crate) settings_page: Option<settings_ui::Page>,
     settings_color: Option<settings_ui::ColorTarget>,
@@ -531,7 +529,6 @@ impl App {
             dock_seen: None,
             dock_popup: false,
             flip: Default::default(),
-            notice: None,
             settings_page: None,
             settings_color: None,
             info_open: false,
@@ -639,12 +636,9 @@ impl App {
     }
 
     pub(crate) fn show_toast(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
-    }
-
-    /// 窗口中间、比轻提示醒目的翻页提示
-    pub(crate) fn show_notice(&mut self, text: impl Into<String>) {
-        self.notice = Some((text.into(), Instant::now()));
+        let text = text.into();
+        // 相同消息延长显示，避免重复翻图时从透明状态重新淡入。
+        self.toast = Some((text, Instant::now()));
     }
 
     /// `--edit` / `--mosaic`：图片载入后进入编辑；打不开就算了
@@ -863,7 +857,6 @@ impl App {
         }
         self.zoom_osd_ui(&ctx);
         self.toast_ui(&ctx);
-        self.notice_ui(&ctx);
         self.dialogs(&ctx);
         self.settings_ui(&ctx);
         self.rename_ui(&ctx);

@@ -12,7 +12,7 @@ use crate::settings::{Background, DoubleClick, FitMode, WheelAction};
 use crate::ui::{icons, theme, widgets};
 use crate::viewer::loader::Target;
 use crate::viewer::texture::paint_checker;
-use crate::viewer::view::{View, WHEEL_STEP, snap};
+use crate::viewer::view::{View, WHEEL_STEP, snap, wheel_lines};
 
 /// 微软商店：HEIF 图像扩展、AV1 视频扩展、VP9 视频扩展（WebM 表情包）
 const STORE_HEIF: &str = "ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG";
@@ -318,15 +318,10 @@ impl App {
                 for e in &i.events {
                     match e {
                         egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
-                            let lines = match unit {
-                                egui::MouseWheelUnit::Point => delta.y / 50.0,
-                                egui::MouseWheelUnit::Line => delta.y,
-                                egui::MouseWheelUnit::Page => delta.y * 10.0,
-                            };
                             if navigate && !modifiers.command {
-                                nav += lines;
+                                nav += wheel_lines(*unit, delta.y, self.settings.reverse_navigation);
                             } else {
-                                factor *= WHEEL_STEP.powf(lines);
+                                factor *= WHEEL_STEP.powf(wheel_lines(*unit, delta.y, self.settings.reverse_zoom));
                             }
                         }
                         egui::Event::Zoom(z) => factor *= z,
@@ -607,6 +602,28 @@ mod drag_tests {
         let before = c.app.view.zoom;
         c.frame(vec![wheel(Modifiers::NONE)]);
         assert!(c.app.view.zoom > before);
+    }
+
+    #[test]
+    fn reversed_wheel_actions_are_independent_and_pinch_keeps_its_direction() {
+        for reverse_zoom in [true, false] {
+            for reverse_navigation in [true, false] {
+                let mut c = Canvas::new(6000, 4000, 1.0);
+                c.app.settings.smooth_zoom = false;
+                c.app.settings.wheel = WheelAction::Navigate;
+                c.app.settings.reverse_zoom = reverse_zoom;
+                c.app.settings.reverse_navigation = reverse_navigation;
+                let wheel = |modifiers| Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 0.4), phase: egui::TouchPhase::Move, modifiers };
+                c.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]);
+                c.frame(vec![wheel(Modifiers::NONE)]);
+                assert_eq!(c.app.wheel_acc, if reverse_navigation { -0.4 } else { 0.4 });
+                c.frame(vec![wheel(Modifiers::COMMAND)]);
+                assert_eq!(c.app.view.zoom < 1.0, reverse_zoom);
+                let before = c.app.view.zoom;
+                c.frame(vec![Event::Zoom(1.5)]);
+                assert!(c.app.view.zoom > before);
+            }
+        }
     }
 
     #[test]

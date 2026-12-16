@@ -8,6 +8,8 @@ pub(crate) enum Ratio {
     #[default]
     Original,
     Square,
+    Photo,
+    PhotoPortrait,
     Portrait,
     Landscape,
     Wide,
@@ -15,13 +17,15 @@ pub(crate) enum Ratio {
 }
 
 impl Ratio {
-    pub(crate) const ALL: [Self; 7] = [Self::Original, Self::Square, Self::Portrait, Self::Landscape, Self::Wide, Self::Tall, Self::Free];
+    pub(crate) const ALL: [Self; 9] = [Self::Original, Self::Square, Self::Photo, Self::PhotoPortrait, Self::Portrait, Self::Landscape, Self::Wide, Self::Tall, Self::Free];
 
     pub(crate) fn resolve(self, w: u32, h: u32) -> Option<f32> {
         match self {
             Self::Free => None,
             Self::Original => (w > 0 && h > 0).then(|| w as f32 / h as f32),
             Self::Square => Some(1.0),
+            Self::Photo => Some(3.0 / 2.0),
+            Self::PhotoPortrait => Some(2.0 / 3.0),
             Self::Portrait => Some(3.0 / 4.0),
             Self::Landscape => Some(4.0 / 3.0),
             Self::Wide => Some(16.0 / 9.0),
@@ -143,7 +147,7 @@ mod tests {
 
     #[test]
     fn presets_and_largest_centered_fit() {
-        assert_eq!(Ratio::ALL.len(), 7);
+        assert_eq!(Ratio::ALL.len(), 9);
         assert_eq!(Ratio::Free.resolve(640, 480), None);
         assert_eq!(Ratio::Original.resolve(640, 480), Some(4.0 / 3.0));
         assert_eq!(Ratio::Original.resolve(0, 0), None);

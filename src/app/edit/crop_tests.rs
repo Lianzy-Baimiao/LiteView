@@ -74,6 +74,7 @@ impl Harness {
         let label = match ratio {
             Ratio::Free => crate::i18n::tr().crop_free,
             Ratio::Original => crate::i18n::tr().crop_original,
+            Ratio::Photo => "3:2", Ratio::PhotoPortrait => "2:3",
             Ratio::Square => "1:1", Ratio::Portrait => "3:4", Ratio::Landscape => "4:3",
             Ratio::Wide => "16:9", Ratio::Tall => "9:16",
         };
@@ -136,6 +137,8 @@ fn choosing_or_repeating_a_preset_resets_to_the_whole_image() {
             let (w, height) = match ratio {
                 Ratio::Free | Ratio::Original | Ratio::Landscape => (160, 120),
                 Ratio::Square => (120, 120),
+                Ratio::Photo => (160, 107),
+                Ratio::PhotoPortrait => (80, 120),
                 Ratio::Portrait => (90, 120),
                 Ratio::Wide => (160, 90),
                 Ratio::Tall => (68, 120),
@@ -255,7 +258,7 @@ fn crop_presets_are_visible_on_edit_entry_and_buttons_work_in_narrow_windows() {
     for width in [320.0, 420.0, 1000.0] {
         let mut h = Harness::new(vec2(width, 540.0), 1.0);
         assert_eq!(h.ed().tool, Tool::Select);
-        for label in [crate::i18n::tr().crop_original, "1:1", "3:4", "4:3", "16:9", "9:16", crate::i18n::tr().crop_free] {
+        for label in [crate::i18n::tr().crop_original, "1:1", "3:2", "2:3", "3:4", "4:3", "16:9", "9:16", crate::i18n::tr().crop_free] {
             let item = h.text_rect(label);
             assert!(item.left() >= 0.0 && item.right() < width && item.top() >= 48.0 && item.bottom() < h.app.canvas.top(), "ratio visible without a menu or scrolling: {label}: {item:?}");
         }

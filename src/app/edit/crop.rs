@@ -36,6 +36,8 @@ fn ratio_label(ratio: Ratio) -> &'static str {
         Ratio::Free => tr().crop_free,
         Ratio::Original => tr().crop_original,
         Ratio::Square => "1:1",
+        Ratio::Photo => "3:2",
+        Ratio::PhotoPortrait => "2:3",
         Ratio::Portrait => "3:4",
         Ratio::Landscape => "4:3",
         Ratio::Wide => "16:9",

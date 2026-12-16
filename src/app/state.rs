@@ -154,7 +154,7 @@ impl App {
         !self.view.xf.is_identity() && self.cur.as_ref().is_some_and(|c| !c.clipboard)
     }
 
-    /// 上一张 / 下一张；到头、循环、只有一张时在窗口中间提示
+    /// 上一张 / 下一张；到头、循环、只有一张时在画布左下角提示
     pub(crate) fn navigate(&mut self, delta: isize) -> Nav {
         if self.needs_rotation_prompt() {
             self.dialog = Some(Dialog::SaveRotation { after: After::Step(delta) });
@@ -164,16 +164,16 @@ impl App {
         let nav = match self.folder.step(delta, self.settings.wrap_around) {
             Step::Moved => Nav::Moved,
             Step::Wrapped => {
-                self.show_notice(if delta > 0 { t.wrapped_first } else { t.wrapped_last });
+                self.show_toast(if delta > 0 { t.wrapped_first } else { t.wrapped_last });
                 Nav::Wrapped
             }
             Step::AtEdge => {
-                self.show_notice(if delta > 0 { t.at_last } else { t.at_first });
+                self.show_toast(if delta > 0 { t.at_last } else { t.at_first });
                 return Nav::Stopped;
             }
             Step::Single => {
                 if !self.folder.scanning() && self.cur.is_some() {
-                    self.show_notice(t.only_one);
+                    self.show_toast(t.only_one);
                 }
                 return Nav::Stopped;
             }

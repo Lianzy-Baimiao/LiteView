@@ -423,54 +423,37 @@ impl App {
         ctx.request_repaint_after(Duration::from_secs_f32(if age < 1.7 { 1.7 - age } else { 0.03 }));
         let p = theme::palette(ctx);
         let text = text.clone();
-        let y = if self.editor.is_some() {
-            // 编辑时在状态栏上方
-            -28.0 - 16.0
-        } else if self.is_animated() {
-            -16.0 - 2.0 * (BAR_H + 8.0) - 4.0
-        } else {
-            -16.0 - BAR_H - 12.0
-        };
-        let free = self.free_rect(ctx);
-        let dx = free.center().x - ctx.content_rect().center().x;
-        // 窗口为菜单、图片信息变大着：放在图片那块下边，不放在变大的窗口底下
-        let y = if self.editor.is_none() { y - (ctx.content_rect().bottom() - free.bottom()).max(0.0) } else { y };
-        let id = Id::new("toast");
-        Area::new(id).order(Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(dx, y)).interactable(false).sizing_pass(text_changed(ctx, id, &text)).show(ctx, |ui| {
-            ui.set_opacity(o);
-            egui::Frame::new().fill(p.text).corner_radius(CornerRadius::same(16)).inner_margin(egui::Margin::symmetric(14, 7)).show(ui, |ui| {
-                ui.label(egui::RichText::new(text).color(p.canvas));
-            });
-        });
-    }
-
-    /// 翻页提示（已回到第一张、已经是最后一张、只有这一张）：在图片区域正中，字大，停一会儿再淡出；不挡鼠标
-    pub(crate) fn notice_ui(&mut self, ctx: &egui::Context) {
-        const SHOW: f32 = 1.6;
-        const FADE: f32 = 0.3;
-        let Some((text, at)) = &self.notice else { return };
-        let age = at.elapsed().as_secs_f32();
-        if age > SHOW {
-            self.notice = None;
-            return;
+        let free = if self.editor.is_some() { self.canvas } else { self.free_rect(ctx) };
+        let mut bottom = free.bottom();
+        if self.editor.is_none() && self.bar_shown && !self.docked {
+            let bars = if self.is_animated() { 2.0 } else { 1.0 };
+            bottom -= BAR_GAP + bars * (BAR_H + 8.0);
         }
-        let o = (age / 0.12).min(1.0).min((SHOW - age) / FADE);
-        ctx.request_repaint_after(Duration::from_secs_f32(if (0.12..SHOW - FADE).contains(&age) { SHOW - FADE - age } else { 0.016 }));
-        let p = theme::palette(ctx);
-        let text = text.clone();
-        let center = if self.canvas.is_positive() { self.free_rect(ctx).center() } else { ctx.content_rect().center() };
-        let id = Id::new("notice");
-        Area::new(id).order(Order::Tooltip).pivot(Align2::CENTER_CENTER).fixed_pos(center).interactable(false).sizing_pass(text_changed(ctx, id, &text)).show(ctx, |ui| {
-            ui.set_opacity(o);
-            egui::Frame::new()
-                .fill(p.text.gamma_multiply(0.92))
-                .corner_radius(CornerRadius::same(14))
-                .inner_margin(egui::Margin::symmetric(28, 16))
-                .shadow(egui::Shadow { offset: [0, 4], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(60) })
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(text).size(22.0).color(p.canvas));
-                });
-        });
+        if let Some(strip) = self.thumbnail_strip_shown_rect() {
+            bottom = bottom.min(strip.top());
+        }
+        if self.zoom_osd.is_some() {
+            bottom = bottom.min(free.bottom() - 42.0);
+        }
+        let id = Id::new("toast");
+        Area::new(id)
+            .order(Order::Tooltip)
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(pos2(free.left() + 12.0, bottom - 12.0))
+            .fade_in(false)
+            .interactable(false)
+            .sizing_pass(text_changed(ctx, id, &text))
+            .show(ctx, |ui| {
+                ui.set_max_width((free.width() - 24.0).max(32.0));
+                ui.set_opacity(o);
+                egui::Frame::new()
+                    .fill(p.text.gamma_multiply(0.94))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(12, 7))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(text).size(14.0).color(p.canvas));
+                    });
+            });
     }
 }
 
@@ -775,22 +758,21 @@ mod tests {
                 let _ = ctx.run_ui(input, |ui| {
                     app.canvas = ui.max_rect();
                     app.toast_ui(ui.ctx());
-                    app.notice_ui(ui.ctx());
                 });
             };
             if let Some(t) = first {
                 app.show_toast(t);
-                app.show_notice(t);
                 for _ in 0..3 {
                     frame(&mut app);
                 }
             }
             app.show_toast("一条长一点的提示：二十来个字，应该排在一行里");
-            app.show_notice("一条长一点的翻页提示");
             for _ in 0..3 {
                 frame(&mut app);
             }
-            ctx.memory(|m| (m.area_rect(Id::new("toast")).map(|r| r.size()), m.area_rect(Id::new("notice")).map(|r| r.size())))
+            let rect = ctx.memory(|m| m.area_rect(Id::new("toast"))).unwrap();
+            assert!(rect.left() < 20.0 && rect.bottom() > 670.0);
+            rect.size()
         };
         assert_eq!(size(Some("好")), size(None));
     }

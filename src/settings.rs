@@ -195,6 +195,8 @@ pub struct Settings {
     pub ask_default_app: bool,
     pub fit_mode: FitMode,
     pub wheel: WheelAction,
+    pub reverse_zoom: bool,
+    pub reverse_navigation: bool,
     pub smooth_zoom: bool,
     /// 放大超过这个比例（%）改用最近邻，看清每个像素
     pub nearest_above: u32,
@@ -285,6 +287,8 @@ impl Default for Settings {
             ask_default_app: true,
             fit_mode: FitMode::Fit,
             wheel: WheelAction::Zoom,
+            reverse_zoom: false,
+            reverse_navigation: false,
             smooth_zoom: true,
             nearest_above: 400,
             background: Background::Theme,

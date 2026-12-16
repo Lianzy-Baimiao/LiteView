@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::i18n::tr;
 use crate::ui::theme;
 use crate::viewer::texture::paint_checker;
-use crate::viewer::view::{View, WHEEL_STEP, snap};
+use crate::viewer::view::{View, WHEEL_STEP, snap, wheel_lines};
 
 /// 黑白两色的虚线框：在任何背景上都看得见
 pub(crate) fn dashed_rect(painter: &Painter, r: Rect) {
@@ -99,12 +99,7 @@ impl App {
             for e in &i.events {
                 match e {
                     egui::Event::MouseWheel { unit, delta, .. } => {
-                        let lines = match unit {
-                            egui::MouseWheelUnit::Point => delta.y / 50.0,
-                            egui::MouseWheelUnit::Line => delta.y,
-                            egui::MouseWheelUnit::Page => delta.y * 10.0,
-                        };
-                        factor *= WHEEL_STEP.powf(lines);
+                        factor *= WHEEL_STEP.powf(wheel_lines(*unit, delta.y, self.settings.reverse_zoom));
                     }
                     egui::Event::Zoom(z) => factor *= z,
                     _ => {}

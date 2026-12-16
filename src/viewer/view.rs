@@ -13,6 +13,15 @@ pub const MAX_ZOOM: f32 = 64.0;
 pub const WHEEL_STEP: f32 = 1.15;
 const ANIM_SECS: f32 = 0.1;
 
+pub(crate) fn wheel_lines(unit: egui::MouseWheelUnit, delta: f32, reverse: bool) -> f32 {
+    let lines = match unit {
+        egui::MouseWheelUnit::Point => delta / 50.0,
+        egui::MouseWheelUnit::Line => delta,
+        egui::MouseWheelUnit::Page => delta * 10.0,
+    };
+    if reverse { -lines } else { lines }
+}
+
 /// 显示变换：先在原图上顺时针转 rotation 个 90°，再在屏幕上水平 / 垂直翻转
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Transform {

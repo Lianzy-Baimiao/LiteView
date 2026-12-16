@@ -177,6 +177,8 @@ strings! {
     s_wheel: "滚轮", "Mouse wheel";
     s_wheel_zoom: "缩放", "Zoom";
     s_wheel_nav: "上一张 / 下一张", "Previous / next";
+    s_reverse_zoom: "反转滚轮缩放方向", "Reverse wheel zoom";
+    s_reverse_navigation: "反转滚轮翻图方向", "Reverse wheel navigation";
     s_wheel_hint: "单击鼠标中键切换；Ctrl+滚轮始终缩放。", "Middle-click to switch; Ctrl+wheel always zooms.";
     wheel_zoom: "滚轮：缩放", "Mouse wheel: zoom";
     wheel_nav: "滚轮：上一张 / 下一张", "Mouse wheel: previous / next";

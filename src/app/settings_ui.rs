@@ -381,14 +381,16 @@ impl App {
             }
             Page::View => {
                 row(ui, t.s_fit, |ui| choose(ui, &mut s.fit_mode, &[(FitMode::Fit, t.s_fit_fit), (FitMode::Actual, t.s_fit_actual), (FitMode::FitWidth, t.s_fit_width)]));
-                row(ui, t.s_wheel, |ui| choose(ui, &mut s.wheel, &[(WheelAction::Zoom, t.s_wheel_zoom), (WheelAction::Navigate, t.s_wheel_nav)]));
-                ui.label(RichText::new(t.s_wheel_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
                 row(ui, t.s_double, |ui| {
                     choose(ui, &mut s.double_click, &[(DoubleClick::ToggleFit, t.s_double_fit), (DoubleClick::Fullscreen, t.s_double_full), (DoubleClick::Close, t.s_double_close)])
                 });
                 if background_rows(ui, s, automatic, self.see_through_avail) {
                     self.settings_color = Some(ColorTarget::Background);
                 }
+                row(ui, t.s_wheel, |ui| choose(ui, &mut s.wheel, &[(WheelAction::Zoom, t.s_wheel_zoom), (WheelAction::Navigate, t.s_wheel_nav)]));
+                ui.label(RichText::new(t.s_wheel_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
+                widgets::checkbox(ui, &mut s.reverse_zoom, t.s_reverse_zoom);
+                widgets::checkbox(ui, &mut s.reverse_navigation, t.s_reverse_navigation);
                 sort_rows(ui, s);
                 row(ui, t.s_preload, |ui| number(ui, &mut s.preload, 0.0..=3.0));
                 row(ui, t.s_cache, |ui| number(ui, &mut s.cache_mb, 128.0..=4096.0));
@@ -504,6 +506,9 @@ impl App {
     /// 让改过的设置立即生效
     pub(crate) fn apply_settings(&mut self, ctx: &egui::Context, before: &Settings) {
         let s = &self.settings;
+        if s.wheel != before.wheel || s.reverse_navigation != before.reverse_navigation {
+            self.wheel_acc = 0.0;
+        }
         if s.theme != before.theme {
             ctx.set_theme(match s.theme {
                 ThemeMode::System => egui::ThemePreference::System,
