@@ -112,7 +112,7 @@ impl App {
         if !show {
             self.thumbnail_ui.shown = false;
             self.thumbnail_ui.hover_since = None;
-            self.thumbnails.hide();
+            self.thumbnails.hide(ctx);
             return;
         }
         let rect = rect.expect("visible strip has a rectangle");
@@ -351,7 +351,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10), "thumbnail did not complete");
             std::thread::sleep(Duration::from_millis(2));
         }
-        app.thumbnails.hide();
+        app.thumbnails.hide(&ctx);
         assert!(app.thumbnails.stats().bytes > 0, "hiding retains the cache");
         app.thumbnail_ui.shown = true;
         app.thumbnail_ui.pointer_captured = true;

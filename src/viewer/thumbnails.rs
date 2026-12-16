@@ -9,6 +9,7 @@ use std::time::Instant;
 
 pub const CACHE_BYTES: usize = 4 * 1024 * 1024;
 pub const CACHE_ITEMS: usize = 24;
+const HIDDEN_TTL: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Stats {
@@ -142,6 +143,7 @@ pub struct Thumbnails {
     generation: u64,
     clock: u64,
     visible: bool,
+    release_at: Option<Instant>,
     allowed: bool,
     request_allowed: bool,
     stats: Stats,
@@ -151,15 +153,26 @@ pub struct Thumbnails {
 impl Thumbnails {
     /// Main decode/preload takes priority over starting another thumbnail.
     pub fn set_allowed(&mut self, allowed: bool) {
+        if self.allowed == allowed {
+            return;
+        }
         self.allowed = allowed;
-        if let Some(w) = &self.worker {
-            w.shared.queue.lock().expect("thumbnail queue").allowed = allowed && self.request_allowed && self.visible;
-            w.shared.wake.notify_one();
+        if self.visible && self.request_allowed && let Some(w) = &self.worker {
+            let mut q = w.shared.queue.lock().expect("thumbnail queue");
+            q.allowed = allowed;
+            if allowed && !q.jobs.is_empty() {
+                w.shared.wake.notify_one();
+            }
         }
     }
 
     pub fn set_visible(&mut self, paths: &[PathBuf], size: [u32; 2], ctx: &egui::Context, allow_decode: bool) {
         let size = [size[0].clamp(1, 192), size[1].clamp(1, 144)];
+        self.release_at = None;
+        let paths = &paths[..paths.len().min(CACHE_ITEMS)];
+        if self.visible && self.size == size && self.wanted == paths && self.wanted.iter().all(|p| self.cache.contains_key(p)) {
+            return;
+        }
         let directory = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf);
         if self.size != size || self.directory != directory {
             self.cancel();
@@ -169,15 +182,15 @@ impl Thumbnails {
             self.size = size;
             self.wanted.clear();
         }
-        let wanted: Vec<_> = paths.iter().take(CACHE_ITEMS).cloned().collect();
-        if !self.visible || self.wanted != wanted {
-            self.stats.hits += wanted.iter().filter(|p| self.cache.contains_key(*p)).count() as u64;
+        if !self.visible || self.wanted != paths {
+            let hits = paths.iter().filter(|p| self.cache.contains_key(*p)).count();
+            self.stats.hits += hits as u64;
             self.batch_started = Some(Instant::now());
-            log::debug!("thumbnail request items={} cached={}", wanted.len(), wanted.iter().filter(|p| self.cache.contains_key(*p)).count());
+            log::debug!("thumbnail request items={} cached={hits}", paths.len());
+            paths.clone_into(&mut self.wanted);
         }
         self.visible = true;
         self.request_allowed = allow_decode;
-        self.wanted = wanted;
         self.clock = self.clock.wrapping_add(1);
         for p in &self.wanted {
             if let Some(e) = self.cache.get_mut(p) {
@@ -217,7 +230,9 @@ impl Thumbnails {
                 !q.busy.as_ref().is_some_and(|j| &j.path == p && j.generation == self.generation)
                     && !q.done.as_ref().is_some_and(|d| &d.job.path == p && d.job.generation == self.generation)
             }).map(|path| Job { path, size, generation: self.generation }).collect();
-            w.shared.wake.notify_one();
+            if q.allowed && !q.jobs.is_empty() && q.busy.is_none() && q.done.is_none() {
+                w.shared.wake.notify_one();
+            }
         }
         self.finish_batch();
     }
@@ -234,6 +249,9 @@ impl Thumbnails {
 
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.reap();
+        if !self.visible {
+            return;
+        }
         let done = self.worker.as_ref().and_then(|w| w.shared.queue.lock().expect("thumbnail queue").done.take());
         let Some(done) = done else { return };
         if done.job.generation == self.generation && self.visible && self.wanted.contains(&done.job.path) {
@@ -295,18 +313,35 @@ impl Thumbnails {
         }
     }
 
+    fn end_request(&mut self) {
+        self.cancel();
+        self.visible = false;
+        self.wanted.clear();
+    }
+
     /// Hide cancels queued work while keeping a small cache for the next hover.
-    pub fn hide(&mut self) {
+    pub fn hide(&mut self, ctx: &egui::Context) {
         if self.visible {
-            self.cancel();
-            self.visible = false;
-            self.wanted.clear();
+            self.end_request();
+            if self.worker.is_some() || !self.cache.is_empty() {
+                self.release_at = Some(Instant::now() + HIDDEN_TTL);
+            }
+        }
+        if let Some(deadline) = self.release_at {
+            if let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                ctx.request_repaint_after(left);
+            } else {
+                self.clear();
+            }
         }
     }
 
     /// Disabling releases all textures and tells the lazy worker to exit.
     pub fn clear(&mut self) {
-        self.hide();
+        if self.visible {
+            self.end_request();
+        }
+        self.release_at = None;
         self.cache.clear();
         self.stats.bytes = 0;
         self.directory = None;
@@ -430,6 +465,25 @@ mod tests {
     }
 
     #[test]
+    fn hidden_strip_releases_cache_and_restarts_on_demand() {
+        let files = Images::new();
+        let paths = [files.add("idle.png", [3, 2, 1, 255])];
+        let ctx = egui::Context::default();
+        let mut t = Thumbnails::default();
+        t.set_allowed(true);
+        ready(&mut t, &ctx, &paths);
+        t.hide(&ctx);
+        assert!(t.stats().bytes > 0);
+        t.release_at = Some(Instant::now() - Duration::from_secs(1));
+        t.hide(&ctx);
+        assert_eq!(t.stats().bytes, 0);
+        assert!(t.release_at.is_none());
+        ready(&mut t, &ctx, &paths);
+        assert_eq!(t.stats().workers_started, 2);
+        assert_eq!(t.stats().decoded, 2);
+    }
+
+    #[test]
     fn rehover_uses_cache_and_invalidation_refreshes_the_image() {
         let files = Images::new();
         let a = files.add("a.png", [255, 0, 0, 255]);
@@ -439,7 +493,7 @@ mod tests {
         ready(&mut t, &ctx, std::slice::from_ref(&a));
         let old = t.texture(&a).unwrap().id();
         assert_eq!(t.stats().decoded, 1);
-        t.hide();
+        t.hide(&ctx);
         ready(&mut t, &ctx, std::slice::from_ref(&a));
         assert_eq!(t.stats().decoded, 1);
         assert_eq!(t.texture(&a).unwrap().id(), old);

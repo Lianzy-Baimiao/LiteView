@@ -842,7 +842,7 @@ impl App {
         if !self.settings.thumbnail_strip {
             self.thumbnails.clear();
         } else if self.editor.is_some() {
-            self.thumbnails.hide();
+            self.thumbnails.hide(&ctx);
         }
         self.thumbnails.poll(&ctx);
         if self.editor.is_some() {

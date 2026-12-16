@@ -54,8 +54,6 @@ struct Running {
     screenshot: Option<egui::Event>,
     shown: bool,
     beginning: Instant,
-    /// 用的哪种画法（浮动工具栏的小窗口用同一种）
-    driver: Driver,
     dock: Option<Dock>,
     /// 小窗口建不起来：不再试
     dock_failed: bool,
@@ -103,6 +101,7 @@ struct Dock {
     typing: bool,
     /// 点输入框时系统还是把它放到了最前面；从什么时候起它在最前面、却没有输入框有焦点（打完了）
     stray_since: Option<Instant>,
+    release_at: Option<Instant>,
 }
 
 /// 小窗口里排版用的大小（点）：工具栏和它的弹出菜单都放得下。透明的小窗口就这么大，不透明的只有画出来的那么大
@@ -115,7 +114,7 @@ const DOCK_GAP: i32 = 6;
 const DOCK_REFOCUS: std::time::Duration = std::time::Duration::from_millis(150);
 
 impl Dock {
-    fn new(event_loop: &ActiveEventLoop, owner: &Window, driver: Driver, main: &egui::Context) -> Result<Self, String> {
+    fn new(event_loop: &ActiveEventLoop, owner: &Window, parent: &Painter, main: &egui::Context) -> Result<Self, String> {
         use winit::platform::windows::WindowAttributesExtWindows;
         let owner_hwnd = hwnd(owner).ok_or("no HWND")?;
         let pos = owner.outer_position().unwrap_or_default();
@@ -135,8 +134,7 @@ impl Dock {
         let window = event_loop.create_window(attrs).map_err(|e| e.to_string())?;
         let h = hwnd(&window).ok_or("no HWND")?;
         crate::platform::windows::style_dock(h.0 as isize);
-        let make: fn(_, _, _) -> _ = if composited { Painter::new_composited } else { Painter::new };
-        let painter = make(h, driver, [400, 60]).map_err(|e| e.to_string())?;
+        let painter = parent.for_child(h, [400, 60], composited).map_err(|e| e.to_string())?;
         let float = painter.composited();
         if float {
             // 圆角、边线自己画，系统的那圈不要
@@ -166,6 +164,7 @@ impl Dock {
             pending: Default::default(),
             typing: false,
             stray_since: None,
+            release_at: None,
         })
     }
 
@@ -221,7 +220,7 @@ impl Dock {
 }
 
 /// 单独的设置窗口：有标题栏、能拖开、改大小，跟着图片窗口（owner：不进任务栏，在图片窗口上面，一起最小化）。
-/// 自己的 Direct3D 交换链和 egui（字体是同一份映射的文件），打开设置时建，关掉就放掉（约 20 MB 内存、20 MB 显存）
+/// 自己的 Direct3D 交换链和 egui（字体是同一份映射的文件），打开设置时建，关掉就放掉，与主窗口共享 Direct3D 设备
 struct SettingsWin {
     window: Window,
     painter: Painter,
@@ -242,7 +241,7 @@ const SETTINGS_SIZE: egui::Vec2 = egui::vec2(780.0, 500.0);
 const SETTINGS_MIN: egui::Vec2 = egui::vec2(520.0, 360.0);
 
 impl SettingsWin {
-    fn new(event_loop: &ActiveEventLoop, owner: &Window, driver: Driver, proxy: &EventLoopProxy<UserEvent>) -> Result<Self, String> {
+    fn new(event_loop: &ActiveEventLoop, owner: &Window, parent: &Painter, proxy: &EventLoopProxy<UserEvent>) -> Result<Self, String> {
         use winit::platform::windows::WindowAttributesExtWindows;
         let owner_hwnd = hwnd(owner).ok_or("no HWND")?;
         // 放在图片窗口中间，整个在它那块屏的工作区里
@@ -266,7 +265,7 @@ impl SettingsWin {
         let window = event_loop.create_window(attrs).map_err(|e| e.to_string())?;
         let h = hwnd(&window).ok_or("no HWND")?;
         let size = window.inner_size();
-        let painter = Painter::new(h, driver, [size.width, size.height]).map_err(|e| e.to_string())?;
+        let painter = parent.for_child(h, [size.width, size.height], false).map_err(|e| e.to_string())?;
         let ctx = egui::Context::default();
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::ui::fonts::install(&ctx);
@@ -453,7 +452,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             let err = match made {
                 Ok(Ok(p)) => {
                     log::info!("显卡接口：{}（{}）", crate::gpu::display_name(name), p.adapter);
-                    painter = Some((p, driver));
+                    painter = Some(p);
                     break;
                 }
                 Ok(Err(e)) => e.to_string(),
@@ -464,7 +463,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             self.guard.fail(name, &err);
             last = err;
         }
-        let Some((painter, driver)) = painter else { return Err(last) };
+        let Some(painter) = painter else { return Err(last) };
         let mut info = ViewportInfo::default();
         egui_winit::update_viewport_info(&mut info, &ctx, &window, true);
         let ppp = egui_winit::pixels_per_point(&ctx, &window);
@@ -504,7 +503,6 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             screenshot: None,
             shown: false,
             beginning: Instant::now(),
-            driver,
             dock: None,
             dock_failed: false,
             settings_win: None,
@@ -608,7 +606,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
         Ok(())
     }
 
-    /// 浮动工具栏的小窗口：界面要时建（只建一次）、画、放到图片窗口下面；鼠标在不在它上面告诉界面
+    /// 浮动工具栏的小窗口：界面要时建，短暂隐藏时复用、画、放到图片窗口下面；鼠标在不在它上面告诉界面
     fn dock_tick(&mut self, event_loop: &ActiveEventLoop) {
         let Some(r) = &mut self.running else { return };
         if !r.app.dock_allowed() {
@@ -631,12 +629,19 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
                         crate::platform::windows::bring_to_front(main.0 as isize);
                     }
                 }
+                let now = Instant::now();
+                let deadline = *d.release_at.get_or_insert_with(|| now + Duration::from_secs(15));
+                if now >= deadline {
+                    r.dock = None;
+                } else {
+                    self.next_repaint = Some(self.next_repaint.map_or(deadline, |t| t.min(deadline)));
+                }
             }
             r.app.set_dock_hover(false);
             return;
         }
         if r.dock.is_none() && !r.dock_failed {
-            match Dock::new(event_loop, &r.window, r.driver, &r.ctx) {
+            match Dock::new(event_loop, &r.window, &r.painter, &r.ctx) {
                 Ok(d) => r.dock = Some(d),
                 Err(e) => {
                     log::warn!("浮动工具栏的小窗口建不起来：{e}");
@@ -645,6 +650,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             }
         }
         let Some(d) = &mut r.dock else { return };
+        d.release_at = None;
         use crate::platform::windows as win;
         let main = hwnd(&r.window).map(|h| h.0 as isize);
         // 信息面板让主窗口临时变大时，仍按原来的图片窗口放工具栏，按钮在屏幕上不动。
@@ -724,7 +730,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             return;
         }
         if r.settings_win.is_none() {
-            match SettingsWin::new(event_loop, &r.window, r.driver, &self.proxy) {
+            match SettingsWin::new(event_loop, &r.window, &r.painter, &self.proxy) {
                 Ok(w) => r.settings_win = Some(w),
                 Err(e) => {
                     log::warn!("设置窗口建不起来，画在图片窗口里：{e}");

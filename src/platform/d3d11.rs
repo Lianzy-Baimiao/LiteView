@@ -78,6 +78,16 @@ fn fail(what: &str) -> windows::core::Error {
     windows::core::Error::new(windows::Win32::Foundation::E_FAIL, what)
 }
 
+impl Drop for Painter {
+    fn drop(&mut self) {
+        // 子窗口关闭后共享上下文仍在，解除它对最后一帧的资源引用。下次 draw 会完整绑定状态。
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+        }
+    }
+}
+
 impl Painter {
     pub fn new(hwnd: HWND, driver: Driver, size: [u32; 2]) -> windows::core::Result<Self> {
         Self::create(hwnd, driver, size, false)
@@ -118,16 +128,26 @@ impl Painter {
             Driver::Hardware => D3D_DRIVER_TYPE_HARDWARE,
             Driver::Warp => D3D_DRIVER_TYPE_WARP,
         };
-        let (mut device, mut ctx, mut level) = (None, None, D3D_FEATURE_LEVEL::default());
-        let create = |levels: &[D3D_FEATURE_LEVEL], device: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>, level: &mut D3D_FEATURE_LEVEL| unsafe {
-            D3D11CreateDevice(None, device_type, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), Some(levels), D3D11_SDK_VERSION, Some(device), Some(level), Some(ctx))
+        let (mut device, mut ctx) = (None, None);
+        let create = |levels: &[D3D_FEATURE_LEVEL], device: &mut Option<ID3D11Device>, ctx: &mut Option<ID3D11DeviceContext>| unsafe {
+            D3D11CreateDevice(None, device_type, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), Some(levels), D3D11_SDK_VERSION, Some(device), None, Some(ctx))
         };
         let all = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
         // 没有 11.1 运行时的系统拿到整个列表会返回 E_INVALIDARG：去掉 11.1 再试
-        if create(&all, &mut device, &mut ctx, &mut level).is_err() {
-            create(&all[1..], &mut device, &mut ctx, &mut level)?;
+        if create(&all, &mut device, &mut ctx).is_err() {
+            create(&all[1..], &mut device, &mut ctx)?;
         }
         let (device, ctx) = (device.ok_or_else(|| fail("no device"))?, ctx.ok_or_else(|| fail("no context"))?);
+        Self::for_window(device, ctx, hwnd, size, composited, true)
+    }
+
+    /// 同一事件线程依次画各窗口。共享设备和即时上下文，各自维护交换链和 egui 纹理编号。
+    pub fn for_child(&self, hwnd: HWND, size: [u32; 2], composited: bool) -> windows::core::Result<Self> {
+        Self::for_window(self.device.clone(), self.ctx.clone(), hwnd, size, composited, false)
+    }
+
+    fn for_window(device: ID3D11Device, ctx: ID3D11DeviceContext, hwnd: HWND, size: [u32; 2], composited: bool, main: bool) -> windows::core::Result<Self> {
+        let level = unsafe { device.GetFeatureLevel() };
         let max_texture_side = if level.0 >= D3D_FEATURE_LEVEL_11_0.0 { 16384 } else { 8192 };
         let dxgi: IDXGIDevice = device.cast()?;
         let adapter = unsafe { dxgi.GetAdapter()? };
@@ -148,8 +168,8 @@ impl Painter {
             None => (create_hwnd_swap(&factory, &device, hwnd, size, !composited)?, None),
         };
         // 全屏由程序自己做（无边框），不要 DXGI 的 Alt+Enter 独占全屏
-        unsafe {
-            let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+        if main {
+            unsafe { let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER); }
         }
         let (mut vs, mut ps, mut layout) = (None, None, None);
         unsafe {
@@ -748,6 +768,39 @@ mod tests {
             p.ctx.Unmap(&staging, 0);
         }
         out
+    }
+
+    #[test]
+    fn shared_device_keeps_window_textures_and_targets_separate() {
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        let main = test_window();
+        let child = test_window();
+        let mut parent = Painter::new(main, Driver::Warp, [64, 64]).unwrap();
+        let mut dock = parent.for_child(child, [32, 32], false).unwrap();
+        assert_eq!(parent.device, dock.device);
+        let id = TextureId::Managed(0);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(24.0));
+        let mut mesh = egui::epaint::Mesh::with_texture(id);
+        mesh.add_rect_with_uv(rect, Rect::ZERO, Color32::WHITE);
+        let prims = [ClippedPrimitive { clip_rect: rect, primitive: Primitive::Mesh(mesh) }];
+        let check = |p: &mut Painter, color, upload| {
+            let mut delta = TexturesDelta::default();
+            if upload {
+                delta.set.entry(id).or_default().push(ImageDelta::full(ColorImage::filled([1, 1], color), TextureOptions::NEAREST));
+            }
+            let shot = p.paint([0.0; 4], 1.0, &prims, &delta, true).unwrap().unwrap();
+            assert_eq!(shot[(8, 8)], color);
+        };
+        check(&mut parent, Color32::RED, true);
+        check(&mut dock, Color32::BLUE, true);
+        check(&mut parent, Color32::RED, false);
+        dock.resize([48, 48]).unwrap();
+        check(&mut dock, Color32::BLUE, false);
+        drop(dock);
+        unsafe { DestroyWindow(child) }.unwrap();
+        check(&mut parent, Color32::RED, false);
+        drop(parent);
+        unsafe { DestroyWindow(main) }.unwrap();
     }
 
     /// 超过 UPLOAD_CHUNK 的整张上传和局部更新走分条，读回来逐字节一致
