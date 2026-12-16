@@ -331,6 +331,7 @@ strings! {
     p_smear: "涂抹", "Smudge";
     p_solid: "纯色", "Solid";
     p_redact_color: "覆盖颜色", "Cover color";
+    p_follow_primary: "跟随主色", "Follow primary";
     p_size: "大小", "Size";
     p_level: "强度", "Strength";
     p_width: "粗细", "Width";

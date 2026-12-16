@@ -243,8 +243,8 @@ pub struct Settings {
     pub keep_metadata: bool,
     pub redact_mode: RedactMode,
     pub redact_effect: RedactEffect,
-    /// 纯色打码独立于绘图主色，始终不透明
-    pub redact_rgb: [u8; 3],
+    /// 纯色打码默认跟随主色，手动选色后固定 RGB。覆盖始终不透明。
+    pub redact_override: Option<[u8; 3]>,
     /// 用户改过的打码参数（None = 按图片大小自动算）
     pub mosaic_block: Option<u32>,
     pub blur_radius: Option<u32>,
@@ -329,7 +329,7 @@ impl Default for Settings {
             keep_metadata: true,
             redact_mode: RedactMode::Brush,
             redact_effect: RedactEffect::Mosaic,
-            redact_rgb: [0, 0, 0],
+            redact_override: None,
             mosaic_block: None,
             blur_radius: None,
             smear_width: None,
@@ -361,6 +361,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(crate) fn redact_rgb(&self) -> [u8; 3] {
+        let [r, g, b, _] = self.color1;
+        self.redact_override.unwrap_or([r, g, b])
+    }
+
     pub fn load() -> Self {
         let p = file();
         for candidate in [p.clone(), p.with_extension("json.bak")] {
@@ -395,6 +400,10 @@ impl Settings {
         // 1.10.0 以前的设置文件没有「跟随资源管理器」：还是默认排序（文件名、升序）的换成跟随，自己选过别的排序的照旧
         if user.get("sort_explorer").is_none() {
             s.sort_explorer = s.sort == SortKey::Name && !s.sort_desc;
+        }
+        // 旧版总会写入默认黑色，只有其他颜色能确定来自手动选色。
+        if user.get("redact_override").is_none() && let Some(rgb) = user.get("redact_rgb") {
+            s.redact_override = serde_json::from_value::<[u8; 3]>(rgb.clone()).ok().filter(|&color| color != [0; 3]);
         }
         s.shortcuts.validate();
         s.background_opacity = s.background_opacity.map(|percent| percent.min(100));
@@ -594,6 +603,20 @@ mod tests {
             assert_eq!((restored.background_opacity, restored.background_rgb), (opacity, [48, 72, 96]));
         }
         assert_eq!(Settings::parse(r#"{"background_opacity":120}"#).unwrap().0.background_opacity, Some(100));
+    }
+
+    #[test]
+    fn solid_cover_follows_primary_by_default_and_remembers_explicit_black() {
+        let (mut settings, _) = Settings::parse(r#"{"color1":[12,34,56,7],"redact_rgb":[0,0,0]}"#).unwrap();
+        assert_eq!(settings.redact_rgb(), [12, 34, 56]);
+        settings.color1 = [45, 67, 89, 0];
+        assert_eq!(settings.redact_rgb(), [45, 67, 89]);
+        settings.redact_override = Some([0; 3]);
+        let (saved, dropped) = Settings::parse(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(dropped.is_empty());
+        assert_eq!(saved.redact_rgb(), [0; 3]);
+        let (legacy, _) = Settings::parse(r#"{"redact_rgb":[5,6,7]}"#).unwrap();
+        assert_eq!(legacy.redact_override, Some([5, 6, 7]));
     }
 
     #[test]

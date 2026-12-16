@@ -62,11 +62,12 @@ impl App {
     pub(super) fn redact_color(&mut self, ui: &mut egui::Ui) {
         let label = tr().p_redact_color;
         ui.label(egui::RichText::new(label).color(theme::palette(ui.ctx()).text_weak));
-        let [r, g, b] = self.settings.redact_rgb;
+        let [r, g, b] = self.settings.redact_rgb();
         let swatch = crate::app::settings_ui::color_swatch(ui, [r, g, b], label);
         if let Some([r, g, b, _]) = self.palette_popup(&swatch, [r, g, b, 255]) {
-            self.settings.redact_rgb = [r, g, b];
+            self.settings.redact_override = Some([r, g, b]);
         }
+        crate::app::settings_ui::follow_primary(ui, &mut self.settings);
     }
 
     fn palette_popup(&self, button: &egui::Response, cur: [u8; 4]) -> Option<[u8; 4]> {

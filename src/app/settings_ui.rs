@@ -98,6 +98,13 @@ pub(super) fn choose_redact_effect(ui: &mut Ui, effect: &mut RedactEffect) {
     ]);
 }
 
+pub(super) fn follow_primary(ui: &mut Ui, settings: &mut Settings) {
+    let mut follow = settings.redact_override.is_none();
+    if widgets::checkbox(ui, &mut follow, tr().p_follow_primary).changed() {
+        settings.redact_override = (!follow).then(|| settings.redact_rgb());
+    }
+}
+
 pub(super) fn color_swatch(ui: &mut Ui, rgb: [u8; 3], label: &str) -> egui::Response {
     let [red, green, blue] = rgb;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(40.0, 26.0), egui::Sense::click());
@@ -261,9 +268,10 @@ impl App {
     fn settings_color_dialog(&mut self, ctx: &egui::Context) {
         let Some(target) = self.settings_color else { return };
         let text = tr();
+        let mut cover = self.settings.redact_rgb();
         let (title, rgb) = match target {
             ColorTarget::Background => (text.custom_color, &mut self.settings.background_rgb),
-            ColorTarget::Redact => (text.p_redact_color, &mut self.settings.redact_rgb),
+            ColorTarget::Redact => (text.p_redact_color, &mut cover),
             ColorTarget::Accent => {
                 let Some(accent) = self.settings.accent.as_mut() else { self.settings_color = None; return };
                 (text.s_accent, accent)
@@ -287,6 +295,9 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::accent_button(ui, text.done, false).clicked()).inner
             }).inner
         });
+        if target == ColorTarget::Redact && cover != self.settings.redact_rgb() {
+            self.settings.redact_override = Some(cover);
+        }
         if modal.inner || modal.should_close() {
             self.settings_color = None;
         }
@@ -434,9 +445,10 @@ impl App {
                 row(ui, t.s_redact_effect, |ui| choose_redact_effect(ui, &mut s.redact_effect));
                 if s.redact_effect == RedactEffect::Solid {
                     row(ui, t.p_redact_color, |ui| {
-                        if color_swatch(ui, s.redact_rgb, t.p_redact_color).clicked() {
+                        if color_swatch(ui, s.redact_rgb(), t.p_redact_color).clicked() {
                             self.settings_color = Some(ColorTarget::Redact);
                         }
+                        follow_primary(ui, s);
                     });
                 }
             }
