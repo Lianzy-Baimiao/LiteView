@@ -152,7 +152,8 @@ type Output = (Option<Loaded>, Option<Target>, Option<Arc<Preview>>);
 
 fn work(job: &Job, target: Option<Target>, ctx: Option<&egui::Context>, opts: &Options) -> Output {
     let full = if job.decoded.is_none() && job.active() {
-        decode::decode_file_while_active(&job.path, opts, || job.active()).map(|result| result.map(Arc::new))
+        // 首图与窗口初始化并行，窗口建立后才启用 JPEG 流内取消。
+        decode::decode_file_while_active(&job.path, opts, &job.cancelled, target.is_some()).map(|result| result.map(Arc::new))
     } else {
         None
     };

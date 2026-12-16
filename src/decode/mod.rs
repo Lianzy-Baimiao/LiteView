@@ -22,6 +22,7 @@ mod wic;
 use std::path::Path;
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use image::{ImageFormat, RgbaImage};
@@ -255,11 +256,11 @@ pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decode
 }
 
 pub fn decode_file(path: &Path, opts: &Options) -> Result<Decoded, Error> {
-    decode_file_while_active(path, opts, || true).expect("always active")
+    decode_file_while_active(path, opts, &AtomicBool::new(false), false).expect("always active")
 }
 
 /// 读文件、像素解码、生成缩小层之间可以取消。取消的任务不作为文件错误缓存。
-pub(crate) fn decode_file_while_active(path: &Path, opts: &Options, active: impl Fn() -> bool) -> Option<Result<Decoded, Error>> {
+pub(crate) fn decode_file_while_active(path: &Path, opts: &Options, cancelled: &AtomicBool, interrupt_jpeg: bool) -> Option<Result<Decoded, Error>> {
     let read = || {
         let file = std::fs::File::open(path).map_err(io_error)?;
         let size = file.metadata().map_err(io_error)?.len();
@@ -269,11 +270,12 @@ pub(crate) fn decode_file_while_active(path: &Path, opts: &Options, active: impl
         Ok(data) => data,
         Err(e) => return Some(Err(e)),
     };
+    let active = || !cancelled.load(Ordering::Relaxed);
     if !active() {
         return None;
     }
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    let decoded = decode_pixels(&data, &ext, opts);
+    let decoded = decode_pixels(&data, &ext, opts, interrupt_jpeg.then_some(cancelled));
     drop(data);
     active().then(|| finish(decoded?, opts))
 }
@@ -306,15 +308,15 @@ fn read_image_source(mut file: impl Read, size: u64, limit: u64) -> Result<Vec<u
 }
 
 pub fn decode_bytes(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, Error> {
-    finish(decode_pixels(data, ext, opts)?, opts)
+    finish(decode_pixels(data, ext, opts, None)?, opts)
 }
 
-fn decode_pixels(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, Error> {
+fn decode_pixels(data: &[u8], ext: &str, opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Decoded, Error> {
     if data.len() as u64 > opts.max_source {
         return Err(Error::TooLarge { width: 0, height: 0 });
     }
     let kind = sniff::sniff(data, ext);
-    let mut d = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_kind(data, kind, opts)))
+    let mut d = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_kind(data, kind, opts, cancelled)))
         .unwrap_or_else(|_| Err(Error::Corrupt("decoder panicked".into())))?;
     d.info.file_size = data.len() as u64;
     Ok(d)
@@ -339,13 +341,17 @@ fn finish(mut d: Decoded, opts: &Options) -> Result<Decoded, Error> {
     Ok(d)
 }
 
-fn decode_kind(data: &[u8], kind: Kind, opts: &Options) -> Result<Decoded, Error> {
+fn decode_kind(data: &[u8], kind: Kind, opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Decoded, Error> {
     match kind {
         Kind::Raster(f) => {
             if let Some(r) = anim::decode(data, f, opts) {
                 return r;
             }
-            fallback(raster::decode(data, f, opts), || system(data, kind, opts))
+            let result = raster::decode_while_active(data, f, opts, cancelled);
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return result;
+            }
+            fallback(result, || system(data, kind, opts))
         }
         Kind::Svg => extra::svg(data, opts),
         // WebM 视频（动的表情包）：Windows 用系统的 VP9 解码器；别的系统暂不支持

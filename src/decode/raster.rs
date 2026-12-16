@@ -2,6 +2,7 @@
 
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
@@ -10,10 +11,18 @@ use rayon::prelude::*;
 use super::{Content, Decoded, Error, Info, Options, format_name, img_error};
 
 pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decoded, Error> {
-    if format == ImageFormat::Jpeg && crate::save::baseline_jpeg(data)
-        && let Some(decoded) = decode_jpeg(data, opts)?
-    {
-        return Ok(decoded);
+    decode_while_active(data, format, opts, None)
+}
+
+pub(super) fn decode_while_active(data: &[u8], format: ImageFormat, opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Decoded, Error> {
+    if format == ImageFormat::Jpeg && crate::save::baseline_jpeg(data) {
+        if let Some(decoded) = decode_jpeg(data, opts, cancelled)? {
+            return Ok(decoded);
+        }
+        // 过期请求不再用兼容解码器重读一遍。调用方丢弃取消的结果。
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(Error::Unsupported);
+        }
     }
     let mut reader = ImageReader::new(Cursor::new(data));
     reader.set_format(format);
@@ -80,17 +89,57 @@ fn still(data: &[u8], format: ImageFormat, color: image::ColorType, rgba: RgbaIm
     }
 }
 
+/// JPEG 熵解码器批量读取压缩数据，遇到标记字节时才用 fill_buf 检查流状态。
+/// 在这个较少执行的分支检查取消，正常的批量读取保持原路径。
+struct JpegSource<'a> {
+    cursor: zune_core::bytestream::ZCursor<&'a [u8]>,
+    cancelled: &'a AtomicBool,
+}
+
+impl std::io::Read for JpegSource<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.cursor.read(buf)
+    }
+}
+
+impl std::io::BufRead for JpegSource<'_> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        self.cursor.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.cursor.consume(amount);
+    }
+}
+
+impl std::io::Seek for JpegSource<'_> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.cursor.seek(pos)
+    }
+}
+
 /// 与 image 使用同一个 JPEG 解码器，直接借用压缩数据，省去源文件副本及 RGB → RGBA 扩展。
 /// 仅处理常见的基线 YCbCr。其它色彩空间和需要容错的文件由原适配器处理。
-fn decode_jpeg(data: &[u8], opts: &Options) -> Result<Option<Decoded>, Error> {
-    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+fn decode_jpeg(data: &[u8], opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Option<Decoded>, Error> {
+    let cursor = zune_core::bytestream::ZCursor::new(data);
+    match cancelled {
+        Some(flag) => decode_jpeg_from(data, opts, JpegSource { cursor, cancelled: flag }),
+        None => decode_jpeg_from(data, opts, cursor),
+    }
+}
+
+fn decode_jpeg_from(data: &[u8], opts: &Options, source: impl zune_core::bytestream::ZByteReaderTrait) -> Result<Option<Decoded>, Error> {
+    use zune_core::{colorspace::ColorSpace, options::DecoderOptions};
 
     let options = DecoderOptions::default()
         .set_strict_mode(true)
         .set_max_width(super::MAX_SIDE as usize)
         .set_max_height(super::MAX_SIDE as usize)
         .jpeg_set_out_colorspace(ColorSpace::RGBA);
-    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(source, options);
     if decoder.decode_headers().is_err() || decoder.input_colorspace() != Some(ColorSpace::YCbCr) {
         return Ok(None);
     }
@@ -664,6 +713,21 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_jpeg_stops_reading_before_fallback() {
+        let src = image::RgbImage::from_fn(800, 600, |x, y| image::Rgb([(x * 31) as u8, (y * 97) as u8, (x * y) as u8]));
+        let mut data = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 90).encode_image(&src).unwrap();
+        let cancelled = AtomicBool::new(true);
+        assert!(decode_jpeg(&data, &Options::default(), Some(&cancelled)).unwrap().is_none());
+        let result = decode_while_active(&data, ImageFormat::Jpeg, &Options::default(), Some(&cancelled));
+        assert!(matches!(result, Err(Error::Unsupported)));
+        cancelled.store(false, Ordering::Relaxed);
+        let resumed = decode_while_active(&data, ImageFormat::Jpeg, &Options::default(), Some(&cancelled)).unwrap();
+        let expected = decode(&data, ImageFormat::Jpeg, &Options::default()).unwrap();
+        assert_eq!(resumed.first_frame(), expected.first_frame());
+    }
+
+    #[test]
     fn jpeg_direct_output_preserves_color_metadata_and_fallbacks() {
         use image::ImageEncoder;
         let opts = Options::default();
@@ -674,12 +738,12 @@ mod tests {
             encoder.set_icc_profile(b"test profile".to_vec()).unwrap();
             encoder.encode_image(&src).unwrap();
             let expected = image::load_from_memory(&data).unwrap().into_rgba8();
-            let d = decode_jpeg(&data, &opts).unwrap().expect("baseline JPEG");
+            let d = decode_jpeg(&data, &opts, None).unwrap().expect("baseline JPEG");
             assert_eq!(d.first_frame(), Some(&expected));
             assert_eq!((d.info.channels, d.info.bits, d.info.has_alpha, d.info.jpeg_quality), (3, 8, false, Some(90)));
             assert_eq!(d.info.icc.as_deref().unwrap(), b"test profile");
             let limited = Options { max_alloc: u64::from(w * h) * 10 - 1, ..opts };
-            assert!(matches!(decode_jpeg(&data, &limited), Err(Error::TooLarge { .. })));
+            assert!(matches!(decode_jpeg(&data, &limited, None), Err(Error::TooLarge { .. })));
             if w == 129 {
                 data.truncate(data.len() / 2);
                 if let Ok(expected) = image::load_from_memory(&data) {
@@ -690,7 +754,7 @@ mod tests {
         }
         let mut gray = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut gray).encode_image(&image::GrayImage::new(13, 7)).unwrap();
-        assert!(decode_jpeg(&gray, &opts).unwrap().is_none());
+        assert!(decode_jpeg(&gray, &opts, None).unwrap().is_none());
         let d = decode(&gray, ImageFormat::Jpeg, &opts).unwrap();
         assert_eq!(d.info.channels, 1);
         assert_eq!(d.first_frame(), Some(&image::load_from_memory(&gray).unwrap().into_rgba8()));
