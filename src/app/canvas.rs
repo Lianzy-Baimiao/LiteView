@@ -356,8 +356,16 @@ impl App {
             self.navigate(d);
         }
         let s_pts = size * self.view.zoom / ppp;
-        if resp.hovered() && (moves || s_pts.x > rect.width() + 0.5 || s_pts.y > rect.height() + 0.5) {
-            ctx.set_cursor_icon(if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
+        if resp.hovered() && !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx) {
+            let can_drag = moves || s_pts.x > rect.width() + 0.5 || s_pts.y > rect.height() + 0.5;
+            if resp.dragged() && can_drag {
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            } else if self.settings.wheel == WheelAction::Zoom || ctx.input(|i| i.modifiers.command) {
+                // winit 在 Windows 上将 ZoomIn 映射成默认箭头，改用系统手形。
+                ctx.set_cursor_icon(if cfg!(windows) { CursorIcon::PointingHand } else { CursorIcon::ZoomIn });
+            } else if can_drag {
+                ctx.set_cursor_icon(CursorIcon::Grab);
+            }
         }
     }
 
@@ -533,6 +541,7 @@ mod drag_tests {
         ctx: egui::Context,
         input: RawInput,
         modifiers: Modifiers,
+        cursor: CursorIcon,
     }
 
     impl Canvas {
@@ -544,7 +553,7 @@ mod drag_tests {
             app.view.zoom = zoom;
             let mut input = RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))), time: Some(0.0), ..Default::default() };
             input.viewports.entry(ViewportId::ROOT).or_default().outer_rect = Some(Rect::from_min_size(pos2(100.0, 100.0), vec2(1220.0, 840.0)));
-            Self { app, ctx, input, modifiers: Modifiers::NONE }
+            Self { app, ctx, input, modifiers: Modifiers::NONE, cursor: CursorIcon::Default }
         }
 
         fn frame(&mut self, events: Vec<Event>) -> Vec<ViewportCommand> {
@@ -557,6 +566,7 @@ mod drag_tests {
                 let resp = ui.interact(ui.max_rect(), ui.id().with("canvas"), Sense::click_and_drag());
                 self.app.pointer(ui.ctx(), &resp);
             });
+            self.cursor = out.platform_output.cursor_icon;
             out.textures_delta.clear();
             out.viewport_output.remove(&ViewportId::ROOT).unwrap().commands
         }
@@ -570,6 +580,24 @@ mod drag_tests {
             assert!(!self.button(true).contains(&ViewportCommand::StartDrag));
             self.frame(vec![Event::PointerMoved(pos2(380.0, 360.0))])
         }
+    }
+
+    #[test]
+    fn zoom_cursor_tracks_mode_ctrl_and_dragging() {
+        let mut c = Canvas::new(6000, 4000, 1.0);
+        c.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]);
+        c.frame(vec![]);
+        assert_eq!(c.cursor, CursorIcon::PointingHand);
+        c.app.settings.wheel = WheelAction::Navigate;
+        c.frame(vec![]);
+        assert_eq!(c.cursor, CursorIcon::Grab);
+        c.modifiers = Modifiers::COMMAND;
+        c.frame(vec![]);
+        assert_eq!(c.cursor, CursorIcon::PointingHand);
+        c.modifiers = Modifiers::NONE;
+        c.app.settings.wheel = WheelAction::Zoom;
+        c.drag();
+        assert_eq!(c.cursor, CursorIcon::Grabbing);
     }
 
     #[test]
