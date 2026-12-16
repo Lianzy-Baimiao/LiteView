@@ -4,6 +4,13 @@
 
 从 `TODO.md` 移出来的已完成事项，按时间从新到旧。里面的数字和结论都是当时的版本与环境（例如 M0 时 Windows 还用 wgpu，v1.2.0 起改用 Direct3D 11），不代表现状。用户能看到的变化见 [更新日志](CHANGELOG.md) 与各版本的 GitHub Release 说明。
 
+## 2026-12-16 纯色打码（v1.17.0）
+
+- 在编辑界面按 M，选择“纯色”，即可用框选或画笔覆盖图片。覆盖颜色默认黑色，支持预设色、最近使用、调色板和 HEX 输入。覆盖颜色独立于绘图颜色保存。
+- 本地 release 库测试 314 通过、4 忽略，严格 Clippy 及 Windows 资源检查通过。在 Windows 上对 800 × 400 半透明 PNG 先后框选黑色和白色，保存后逐像素核验了 48,994 个完全不透明的覆盖像素和 271,006 个原图像素。
+- [三平台 CI](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/49770400909)和[四平台 Release](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/49770663857)均通过。macOS arm64 首次因托管构建机容量不足取消，单独重试后成功。Windows 安装包和 MSIX 生命周期检查通过。
+- [v1.17.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.17.0) 于北京时间 18:49:52 发布，标签指向 `5775bd720add9aa9775122f8c34833d1212ad2d8`。六个附件的大小和 GitHub SHA-256 摘要、五个下载包的校验清单均已核对。商店包与公开绿色版的 EXE 完全一致，详见[商店提交记录](STORE-LISTING.md)。
+
 ## 2026-12-07 常用比例裁剪（v1.16.0）
 
 - [#11](https://github.com/Lianzy-Baimiao/LiteView/issues/11)：进入编辑即可看到原图比例、1:1、3:4、4:3、16:9、9:16 和自由裁剪；窄窗口自动换行。点击比例直接进入裁剪，切换或重选比例按当前整张图片生成最大居中范围。

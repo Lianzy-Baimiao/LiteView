@@ -4,7 +4,17 @@
 
 状态：2026-10-18 已核实 LiteView **通过微软认证**，用户随后自行点击“立即发布”。2026-10-22 经用户同意，已从 Microsoft Store 实际安装 **1.0.0.0 / SignatureKind=Store**，确认本机所在市场已能交付；完成测试后已卸载。不重复送审或点击发布，不据此宣称所有市场搜索收录均已完成。IARC 正式证书/ID 仍待独立核对。2026-10-30：1.7.0.0 已上架，CN、US、JP、DE、GB 五个市场都能查到、能搜到，年龄分级已显示（见 1.7.0.0 一节）；IARC 证书编号仍要在 Partner Center 核对。
 
-## 1.16.0.0 更新（2026-12-07 提交认证）
+## 1.17.0.0 更新（2026-12-16 提交认证）
+
+- 从[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/49770663857)的 `Store-submission-x64` 取得 `LiteView-store-1.17.0.0-x64.msix`，SHA-256 为 `e736cc8fc4d812126b57e2efe5aa2ff5044109b40a34d7f2344f99c002dd0db8`。
+- 已核对 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.17.0.0 / x64。包中没有测试签名，EXE 与同批 Windows 绿色版逐字节一致，SHA-256 为 `043526e91d238fefee0760a214258e7199b7283ca29392d6427a26a10e7b1017`。
+- Submission 23（`1152921505702731458`）保存后仅列出 1.17.0.0。中英文“此版本的新增功能”分别为 201 和 580 个字符，重新打开后已逐字核对。两份说明都介绍了纯色框选、画笔、默认黑色、换色和单独记忆覆盖颜色。
+- 仅选 Windows 10/11 Desktop，逐步推出和强制更新均关闭。包验证提示 `runFullTrust` 需要审核，沿用原有桌面应用能力说明。通过认证后自动发布。
+- 北京时间 18:41 保存[合作伙伴中心](https://partner.microsoft.com/zh-CN/dashboard/products/9PCG7D394JFC/overview)回执时，提交已完成，预处理正在进行（第 2 步，共 4 步）。本地回执保存在 `dist/store-1.17.0-submission/submission-receipt.json`，发布包校验记录在 `dist/release-1.17.0/`。
+
+## 1.16.0.0 更新（2026-12-07 提交认证，2026-12-16 核实已上架）
+
+2026-12-16 创建下一次更新前，合作伙伴中心显示 Submission 22 已在商店提供，更新草稿继承了 1.16.0.0 包。
 
 - 包：`LiteView-store-1.16.0.0-x64.msix`，SHA-256 `7a612e505600e7fb5d24f90ab67e752b6598a33965d3d356e81d79d0c82021e1`，来自[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/47802928962)的 `Store-submission-x64` artifact。四平台发布检查以及 Windows 安装包、MSIX 生命周期均已通过。
 - 核验身份为 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.16.0.0 / x64，未包含测试签名。包内 EXE 与公开 Windows 绿色版完全一致，SHA-256 `c84f35e98d5336d4667f7b7848309bf3e0c730548696a5f8e8e3ccca512a6e4d`。全部公开附件的大小、GitHub digest 和 SHA256SUMS 已核对。
