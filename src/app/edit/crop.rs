@@ -73,6 +73,28 @@ fn ratio_label(ratio: Ratio) -> &'static str {
     }
 }
 
+fn angle_slider(ui: &mut egui::Ui, angle: &mut f32, label: egui::Id) {
+    // egui 用 inactive.bg_fill 画轨道，按钮主题的透明底会让整条轨道消失。
+    ui.scope(|ui| {
+        let palette = crate::ui::theme::palette(ui.ctx());
+        ui.spacing_mut().slider_width = 140.0;
+        ui.spacing_mut().slider_rail_height = 4.0;
+        ui.spacing_mut().interact_size.y = 22.0;
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_fill = palette.text_weak;
+        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+            state.fg_stroke = Stroke::new(2.5, palette.surface);
+        }
+        widgets.hovered.bg_fill = palette.accent;
+        widgets.active.bg_fill = palette.accent;
+        let slider = egui::Slider::new(angle, -15.0..=15.0)
+            .step_by(0.1).fixed_decimals(1).show_value(false)
+            .trailing_fill(true).handle_shape(egui::style::HandleShape::Circle);
+        ui.add(slider).labelled_by(label);
+    });
+    ui.add(egui::DragValue::new(angle).range(-15.0..=15.0).speed(0.1).fixed_decimals(1).suffix("°"));
+}
+
 impl App {
     pub(crate) fn begin_crop(&mut self, ed: &mut Editor) {
         self.edit_finalize(ed);
@@ -134,12 +156,11 @@ impl App {
                     }
                     if let Some(crop) = &mut ed.crop {
                         let previous = (crop.angle, crop.trim);
-                        ui.label(t.straighten);
+                        let label = ui.label(t.straighten);
                         if ui.button("−1°").clicked() {
                             crop.angle -= 1.0;
                         }
-                        ui.spacing_mut().slider_width = 100.0;
-                        ui.add(egui::Slider::new(&mut crop.angle, -15.0..=15.0).step_by(0.1).fixed_decimals(1).suffix("°"));
+                        angle_slider(ui, &mut crop.angle, label.id);
                         if ui.button("+1°").clicked() {
                             crop.angle += 1.0;
                         }

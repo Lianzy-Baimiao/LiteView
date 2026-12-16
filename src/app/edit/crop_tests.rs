@@ -411,6 +411,33 @@ fn entering_crop_commits_floating_pixels_and_crop_is_a_separate_history_step() {
 }
 
 #[test]
+fn straighten_track_is_visible_and_draggable_in_both_themes() {
+    for theme in [egui::ThemePreference::Dark, egui::ThemePreference::Light] {
+        let mut h = Harness::new(vec2(840., 600.), 1.25);
+        h.ctx.set_theme(theme);
+        h.key(Modifiers::NONE, Key::C);
+        h.frame(vec![]);
+        let palette = crate::ui::theme::palette(&h.ctx);
+        let row = h.text_rect(crate::i18n::tr().straighten);
+        let output = h.frame(vec![]);
+        let rail = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if r.rect.width() >= 100.0 && r.rect.height() <= 6.0
+                && r.rect.height() >= 3.0 && row.y_range().contains(r.rect.center().y) => Some(r),
+            _ => None,
+        }).expect("visible horizontal track beside the straighten label");
+        assert!(rail.fill.is_opaque() && crate::ui::theme::contrast(rail.fill, palette.surface) >= 3.0);
+        let center = rail.rect.center();
+        h.frame(vec![Event::PointerMoved(center)]);
+        h.button(center, true);
+        for (x, expected) in [(rail.rect.left(), -15.0), (rail.rect.right(), 15.0), (center.x, 0.0)] {
+            h.frame(vec![Event::PointerMoved(pos2(x, center.y))]);
+            assert_eq!(h.ed().crop.as_ref().unwrap().angle, expected);
+        }
+        h.button(center, false);
+    }
+}
+
+#[test]
 fn straighten_and_custom_ratio_preview_apply_and_undo_together() {
     for width in [320.0, 1000.0] {
         let mut h = Harness::new(vec2(width, 600.0), 1.0);
