@@ -109,6 +109,15 @@ impl App {
             return;
         }
         let idle = self.editor.is_none() && self.pending_action.is_none() && self.pending_edit.is_none();
+        let fresh = fresh.or_else(|| {
+            if idle && !reset && !animating && self.view.fitted && zoom < 0.999
+                && let (Tex::Still(t), Some(Ok(decoded))) = (&self.tex, &c.loaded)
+                && let Some(tex) = t.complete_texture(zoom)
+            {
+                return self.loader.reuse_preview(&path, decoded, tex);
+            }
+            None
+        });
         match fresh.filter(|p| idle && fits(p)) {
             Some(p) => {
                 // 放大看过的：在适应窗口停 3 秒再放掉（免得来回缩放反复解码）；没放大过的（第一张图）马上换

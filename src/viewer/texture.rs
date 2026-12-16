@@ -129,6 +129,13 @@ impl StillTextures {
         Self { name: name.to_owned(), size: (p.info.width, p.info.height), levels: Vec::new(), exact: Some(exact), pending: None }
     }
 
+    /// 窗口尺寸变了，复用已画好的完整缩小图。局部高清纹理不能作为整图预览。
+    pub(crate) fn complete_texture(&self, zoom: f32) -> Option<TextureHandle> {
+        let exact = self.exact.as_ref()?;
+        let (w, h) = exact_size(self.size.0, self.size.1, zoom);
+        (exact.complete() && exact.size == [w, h]).then(|| exact.tex.clone())
+    }
+
     /// 只有缩略图、而这个比例下它不够（放大、缩小到别的比例、旋转后适应窗口的比例变了）：要原图
     pub fn wants_source(&self, zoom: f32) -> bool {
         self.levels.is_empty() && !self.exact.as_ref().is_some_and(|e| (e.zoom - zoom).abs() < 1e-5)

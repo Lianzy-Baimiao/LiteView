@@ -388,6 +388,25 @@ impl Loader {
         self.cache.get(path)?.preview.clone()
     }
 
+    /// 看原图时改过窗口大小，原来缓存的缩略图已经不适用。只接受同一份解码结果和当前窗口的完整纹理。
+    pub(crate) fn reuse_preview(&mut self, path: &Path, decoded: &Arc<Decoded>, tex: egui::TextureHandle) -> Option<Arc<Preview>> {
+        let target = self.target?;
+        let entry = self.cache.get_mut(path)?;
+        if !entry.full.as_ref()?.as_ref().is_ok_and(|d| Arc::ptr_eq(d, decoded)) {
+            return None;
+        }
+        let info = &decoded.info;
+        let zoom = View::fit_zoom(target.fit, target.canvas, target.ppp, egui::vec2(info.width as f32, info.height as f32));
+        let (w, h) = exact_size(info.width, info.height, zoom);
+        if zoom >= 0.999 || !exact_fits(w, h, target.max_side) || tex.size() != [w as usize, h as usize] {
+            return None;
+        }
+        let preview = Arc::new(Preview { info: info.clone(), zoom, size: [w, h], tex });
+        entry.preview = Some(preview.clone());
+        entry.evaluated = Some(target);
+        Some(preview)
+    }
+
     /// 按当前窗口大小做的缩略图
     pub fn fresh_preview(&self, path: &Path) -> Option<Arc<Preview>> {
         let e = self.cache.get(path)?;
@@ -740,6 +759,33 @@ mod tests {
         // 预读在解时，新的当前图不用等
         q.jobs.push_front(job("c2", Kind::Current));
         assert_eq!(path(q.take()), Some("c2".into()));
+    }
+
+    #[test]
+    fn resized_preview_reuses_only_the_matching_texture_and_file_revision() {
+        let (mut l, _) = manual();
+        let ctx = egui::Context::default();
+        let path = Path::new("resized.png");
+        let original = still(800, 600, 5).unwrap();
+        l.insert(path, Ok(original.clone()));
+        l.want_full(path);
+        l.set_target(target());
+        let old = make_preview(&original, &target(), &ctx).unwrap();
+        let larger = Target { canvas: egui::vec2(200.0, 200.0), ..target() };
+        l.set_target(larger);
+        let new = make_preview(&original, &larger, &ctx).unwrap();
+        let replaced = still(800, 600, 7).unwrap();
+        assert!(l.reuse_preview(path, &original, old.tex).is_none());
+        assert!(l.reuse_preview(path, &replaced, new.tex.clone()).is_none());
+        assert!(l.fresh_preview(path).is_none());
+        let preview = l.reuse_preview(path, &original, new.tex.clone()).unwrap();
+        assert_eq!(preview.tex.id(), new.tex.id());
+        l.release_full(path);
+        l.poll();
+        assert!(l.get(path).is_none());
+        assert_eq!(l.fresh_preview(path).unwrap().size, [200, 150]);
+        assert!(l.want_full(path).is_none());
+        assert_eq!(take(&l).unwrap().kind, Kind::Current);
     }
 
     #[test]
