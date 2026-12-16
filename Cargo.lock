@@ -2192,6 +2192,7 @@ dependencies = [
  "serde_json",
  "skrifa",
  "sys-locale",
+ "tiff",
  "trash",
  "webp",
  "windows",

@@ -31,7 +31,10 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
         // 方向也原地转（转 90° 时原地转置）。以前原始像素、转好方向的和 RGBA 同时在内存里
         let n = w as usize * h as usize;
         let mut buf = vec![0u8; n * layout.bpp.max(4)];
-        decoder.read_image(&mut buf[..n * layout.bpp]).map_err(img_error)?;
+        let pixels = &mut buf[..n * layout.bpp];
+        if format != ImageFormat::Tiff || decoder.original_color_type() != color.into() || !read_tiff_pixels(data, pixels, opts) {
+            decoder.read_image(pixels).map_err(img_error)?;
+        }
         to_rgba(buf, w, h, layout, orientation)
     } else {
         let mut img = DynamicImage::from_decoder(decoder).map_err(img_error)?;
@@ -54,6 +57,19 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
         },
         content: Content::Still { image: Arc::new(rgba), levels: Vec::new() },
     })
+}
+
+/// image 的 TIFF 适配器会先解出整张图再复制。单平面且无需色彩转换时直接写入目标。
+/// 继续由 image 解析元数据、校验采样格式，分平面、CMYK、位打包和错误分类也走原路径。
+fn read_tiff_pixels(data: &[u8], pixels: &mut [u8], opts: &Options) -> bool {
+    let mut limits = tiff::decoder::Limits::default();
+    limits.decoding_buffer_size = pixels.len();
+    limits.intermediate_buffer_size = usize::try_from(opts.max_alloc).unwrap_or(usize::MAX).saturating_sub(pixels.len());
+    limits.ifd_value_size = limits.intermediate_buffer_size;
+    let Ok(decoder) = tiff::decoder::Decoder::new(Cursor::new(data)) else { return false };
+    let mut decoder = decoder.with_limits(limits);
+    let Ok(layout) = decoder.image_buffer_layout() else { return false };
+    layout.planes == 1 && layout.complete_len == pixels.len() && decoder.read_image_bytes(pixels).is_ok()
 }
 
 /// 能在一个缓冲区里原地转成 8 位 RGBA 的像素格式
@@ -539,6 +555,31 @@ mod tests {
             assert_eq!(*image, old.into_rgba8(), "orientation {e}");
             assert_eq!(image.dimensions(), if e >= 5 { (24, 40) } else { (40, 24) });
         }
+    }
+
+    #[test]
+    fn direct_tiff_pixels_match_lzw_rgba16_with_orientation_and_icc() {
+        use tiff::encoder::{Compression, TiffEncoder, colortype::RGBA16};
+        use tiff::tags::Tag;
+        let pixels: Vec<_> = (0u32..21 * 15 * 4).map(|n| (n * 731) as u16).collect();
+        let profile = [7u8; 160];
+        let mut data = Vec::new();
+        {
+            let mut encoder = TiffEncoder::new(Cursor::new(&mut data)).unwrap().with_compression(Compression::Lzw);
+            let mut image = encoder.new_image::<RGBA16>(21, 15).unwrap();
+            image.encoder().write_tag(Tag::Orientation, 6u16).unwrap();
+            image.encoder().write_tag(Tag::IccProfile, profile.as_slice()).unwrap();
+            image.write_data(&pixels).unwrap();
+        }
+        let opts = Options::default();
+        let mut buf = vec![0; pixels.len() * 2];
+        assert!(read_tiff_pixels(&data, &mut buf, &opts));
+        assert_eq!(buf, bytemuck::cast_slice::<_, u8>(&pixels));
+        let decoded = decode(&data, ImageFormat::Tiff, &opts).unwrap();
+        let reference = image::load_from_memory_with_format(&data, ImageFormat::Tiff).unwrap().rotate90().into_rgba8();
+        assert_eq!(decoded.first_frame().unwrap(), &reference);
+        assert_eq!(decoded.info.icc.as_deref().unwrap().as_slice(), profile);
+        assert_eq!((decoded.info.width, decoded.info.height, decoded.info.bits), (15, 21, 16));
     }
 
     /// 整个解码：16 位的 PNG、TIFF 走新路，结果与 image 自己转的一样
