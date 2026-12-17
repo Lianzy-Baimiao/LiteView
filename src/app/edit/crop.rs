@@ -10,6 +10,9 @@ use crate::editor::IRect;
 use crate::editor::crop::{self, Ratio};
 use crate::i18n::tr;
 
+// 相邻两个 90° 快速旋转方向各覆盖一半，组合后可以转到任意角度。
+const MAX_ANGLE: f32 = 45.0;
+
 pub(crate) struct Crop {
     pub rect: IRect,
     pub angle: f32,
@@ -73,6 +76,14 @@ fn ratio_label(ratio: Ratio) -> &'static str {
     }
 }
 
+fn angle_step(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+    let palette = crate::ui::theme::palette(ui.ctx());
+    let button = egui::Button::new(egui::RichText::new(label).strong().color(palette.accent))
+        .min_size(vec2(44.0, 28.0))
+        .stroke(Stroke::new(1.0, palette.accent));
+    ui.add_enabled(enabled, button).clicked()
+}
+
 fn angle_slider(ui: &mut egui::Ui, angle: &mut f32, label: egui::Id) {
     // egui 用 inactive.bg_fill 画轨道，按钮主题的透明底会让整条轨道消失。
     ui.scope(|ui| {
@@ -87,12 +98,13 @@ fn angle_slider(ui: &mut egui::Ui, angle: &mut f32, label: egui::Id) {
         }
         widgets.hovered.bg_fill = palette.accent;
         widgets.active.bg_fill = palette.accent;
-        let slider = egui::Slider::new(angle, -15.0..=15.0)
+        // 中心留给地平线微调，越靠近两端角度变化越快。
+        let slider = egui::Slider::new(angle, -MAX_ANGLE..=MAX_ANGLE)
+            .logarithmic(true).smallest_positive(0.1)
             .step_by(0.1).fixed_decimals(1).show_value(false)
             .trailing_fill(true).handle_shape(egui::style::HandleShape::Circle);
         ui.add(slider).labelled_by(label);
     });
-    ui.add(egui::DragValue::new(angle).range(-15.0..=15.0).speed(0.1).fixed_decimals(1).suffix("°"));
 }
 
 impl App {
@@ -157,18 +169,22 @@ impl App {
                     if let Some(crop) = &mut ed.crop {
                         let previous = (crop.angle, crop.trim);
                         let label = ui.label(t.straighten);
-                        if ui.button("−1°").clicked() {
-                            crop.angle -= 1.0;
-                        }
-                        angle_slider(ui, &mut crop.angle, label.id);
-                        if ui.button("+1°").clicked() {
-                            crop.angle += 1.0;
-                        }
+                        // 两个步进按钮紧贴滑杆，数值位数变化时点击位置保持固定。
+                        ui.allocate_ui_with_layout(vec2(236.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            if angle_step(ui, "−1°", crop.angle > -MAX_ANGLE) {
+                                crop.angle -= 1.0;
+                            }
+                            angle_slider(ui, &mut crop.angle, label.id);
+                            if angle_step(ui, "+1°", crop.angle < MAX_ANGLE) {
+                                crop.angle += 1.0;
+                            }
+                        });
+                        ui.add(egui::DragValue::new(&mut crop.angle).range(-MAX_ANGLE..=MAX_ANGLE).speed(0.1).fixed_decimals(1).suffix("°"));
                         if ui.button(t.reset_angle).clicked() {
                             crop.angle = 0.0;
                         }
                         ui.checkbox(&mut crop.trim, t.trim_edges);
-                        crop.angle = (crop.angle.clamp(-15.0, 15.0) * 10.0).round() / 10.0;
+                        crop.angle = (crop.angle.clamp(-MAX_ANGLE, MAX_ANGLE) * 10.0).round() / 10.0;
                         if previous != (crop.angle, crop.trim) {
                             crop.update(ed.doc.full(), ed.crop_ratio.resolve(ed.doc.width(), ed.doc.height()));
                         }

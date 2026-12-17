@@ -228,7 +228,7 @@ mod tests {
     fn straightening_includes_every_visible_corner_at_high_zoom() {
         let center = pos2(-540.0, 3141.0);
         let clip = Rect::from_min_size(pos2(10.0, 20.0), vec2(1301.0, 820.0));
-        for angle in [-15.0_f32, -3.5, 0.0, 10.0, 15.0] {
+        for angle in [-45.0_f32, -15.0, -3.5, 0.0, 10.0, 15.0, 30.0, 45.0] {
             let bounds = unrotate_clip(clip, center, angle);
             let rotation = egui::emath::Rot2::from_angle(angle.to_radians());
             for corner in [clip.left_top(), clip.right_top(), clip.left_bottom(), clip.right_bottom()] {

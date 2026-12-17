@@ -107,9 +107,7 @@ impl App {
         let t = tr();
         let on = !ed.busy();
         ui.spacing_mut().item_spacing.x = 2.0;
-        let tex = crate::ui::icons::texture(ui.ctx(), Icon::Dropdown, 16.0);
-        let img = egui::Image::new((tex.id(), vec2(16.0, 16.0))).tint(crate::ui::theme::palette(ui.ctx()).text);
-        let more = ui.add_enabled(on, egui::Button::image(img).min_size(vec2(24.0, 32.0)).frame_when_inactive(false)).on_hover_text(tr().more);
+        let more = widgets::dropdown_button(ui, on, t.more);
         Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| {
             ui.set_min_width(200.0);
             if ui.add(egui::Button::new(t.save_as).shortcut_text(self.settings.shortcuts.edit(Action::SaveAs))).clicked() {

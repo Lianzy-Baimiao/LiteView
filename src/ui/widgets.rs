@@ -43,6 +43,13 @@ pub fn icon_button_ex(ui: &mut Ui, icon: Icon, tip: &str, shortcut: &str, enable
     if enabled { resp.on_hover_text(text) } else { resp.on_disabled_hover_text(text) }
 }
 
+/// 主按钮旁的下拉箭头。
+pub fn dropdown_button(ui: &mut Ui, enabled: bool, tip: &str) -> Response {
+    let tex = icons::texture(ui.ctx(), Icon::Dropdown, 16.0);
+    let img = egui::Image::new((tex.id(), vec2(16.0, 16.0))).tint(palette(ui.ctx()).text);
+    ui.add_enabled(enabled, egui::Button::image(img).min_size(vec2(24.0, BUTTON)).frame_when_inactive(false)).on_hover_text(tip)
+}
+
 /// 浮动工具栏（胶囊形、淡淡的阴影）
 pub fn floating_frame(p: &Palette) -> Frame {
     Frame::new()

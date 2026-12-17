@@ -181,7 +181,10 @@ impl App {
         let prev = widgets::icon_button(ui, Icon::Prev, t.prev, &self.settings.shortcuts.view(Action::Previous), many);
         self.flip_button(&prev, -1, many);
         let pos = if self.folder.is_empty() { String::new() } else { format!("{} / {}", self.folder.index + 1, self.folder.len()) };
-        ui.add_sized([76.0, 32.0], egui::Label::new(egui::RichText::new(pos).size(13.0)));
+        // 窄窗口留出旋转下拉按钮的位置。
+        let compact = self.canvas.width() < 640.0;
+        let counter_width = if compact { 58.0 } else { 76.0 };
+        ui.add_sized([counter_width, 32.0], egui::Label::new(egui::RichText::new(pos).size(13.0)));
         let next = widgets::icon_button(ui, Icon::Next, t.next, &self.settings.shortcuts.view(Action::Next), many);
         self.flip_button(&next, 1, many);
         widgets::separator(ui);
@@ -189,7 +192,7 @@ impl App {
             self.zoom_step(false);
         }
         let pct = format!("{:.0}%", self.view.zoom * 100.0);
-        let button = egui::Button::new(egui::RichText::new(pct).size(13.0)).min_size(vec2(58.0, 32.0)).frame_when_inactive(false);
+        let button = egui::Button::new(egui::RichText::new(pct).size(13.0)).min_size(vec2(if compact { 48.0 } else { 58.0 }, 32.0)).frame_when_inactive(false);
         // 点菜单里面不关（默认点哪儿都关：点输入框菜单就没了，打的字变成快捷键），点外面、回车、选预设才关
         let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let menu = MenuButton::from_button(button).config(config).ui(ui, |ui| {
@@ -231,7 +234,7 @@ impl App {
             self.zoom_step(true);
         }
         // 窗口窄时不放「适应窗口」「原始大小」按钮（Ctrl+0 / Ctrl+1、双击还在）
-        if self.canvas.width() >= 640.0 {
+        if !compact {
             if widgets::icon_button(ui, Icon::Fit, t.fit, &self.settings.shortcuts.view(Action::Fit), has).clicked() {
                 self.zoom_fit_shown();
             }
@@ -250,6 +253,28 @@ impl App {
         }
         // 只显示着缩略图时也能编辑：点了先解码原图，到了再进入
         let editable = has && self.has_image() && !self.is_animated();
+        let more = widgets::dropdown_button(ui, has, t.rotation_options);
+        egui::Popup::menu(&more).show(|ui| {
+            ui.set_min_width(200.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            for (action, label) in [(Action::RotateCw, t.rotate_cw), (Action::RotateCcw, t.rotate_ccw)] {
+                let shortcut = self.settings.shortcuts.view(action);
+                if ui.add(egui::Button::new(format!("{label} 90°")).shortcut_text(shortcut)).clicked() {
+                    self.rotate(action == Action::RotateCw);
+                    ui.close();
+                }
+            }
+            if ui.button(t.rotate_180).clicked() {
+                self.rotate(true);
+                self.rotate(true);
+                ui.close();
+            }
+            ui.separator();
+            if ui.add_enabled(editable, egui::Button::new(t.straighten_photo)).on_disabled_hover_text(t.anim_no_edit).clicked() {
+                ui.close();
+                self.enter_edit(super::edit::Tool::Crop);
+            }
+        });
         let tip = if self.is_animated() { t.anim_no_edit } else { t.edit };
         if widgets::icon_button(ui, Icon::Edit, tip, &self.settings.shortcuts.view(Action::Edit), editable).clicked() {
             self.enter_edit(super::edit::Tool::Select);

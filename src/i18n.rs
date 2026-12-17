@@ -68,6 +68,8 @@ strings! {
     zoom_out: "缩小", "Zoom out";
     fit: "适应窗口", "Fit to window";
     actual: "原始大小", "Actual size";
+    rotation_options: "旋转与拉直", "Rotation and straightening";
+    straighten_photo: "拉直照片…", "Straighten photo…";
     rotate_cw: "顺时针旋转", "Rotate clockwise";
     rotate_ccw: "逆时针旋转", "Rotate counterclockwise";
     flip_h: "水平翻转", "Flip horizontal";

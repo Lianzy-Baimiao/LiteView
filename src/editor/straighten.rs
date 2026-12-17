@@ -85,7 +85,7 @@ mod tests {
     fn trimmed_rotation_covers_odd_and_even_sizes_and_preserves_alpha() {
         for (w, h) in [(161, 119), (80, 150), (3, 50), (1, 1)] {
             let img = RgbaImage::from_pixel(w, h, Rgba([11, 77, 143, 137]));
-            for angle in [-15.0, -1.2, 0.1, 2.0, 15.0] {
+            for angle in [-45.0, -30.0, -15.0, -1.2, 0.1, 2.0, 15.0, 44.9, 45.0] {
                 for ratio in [None, Some(1.0), Some(2.0 / 3.0), Some(2.4)] {
                     let r = bounds(w, h, angle, ratio);
                     assert!(!r.is_empty());
@@ -99,7 +99,7 @@ mod tests {
     fn thin_even_images_keep_opaque_corners_after_auto_trim() {
         for (w, h, ratio) in [(2, 5, 0.01), (5, 2, 100.0), (2, 300, 2.0 / 300.0), (300, 2, 150.0)] {
             let img = RgbaImage::from_pixel(w, h, Rgba([11, 77, 143, 255]));
-            for angle in [-15.0, -1.0, 1.0, 15.0] {
+            for angle in [-45.0, -15.0, -1.0, 1.0, 15.0, 30.0, 45.0] {
                 for ratio in [None, Some(ratio)] {
                     let r = bounds(w, h, angle, ratio);
                     assert!(!r.is_empty());

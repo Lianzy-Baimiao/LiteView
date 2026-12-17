@@ -429,11 +429,17 @@ fn straighten_track_is_visible_and_draggable_in_both_themes() {
         let center = rail.rect.center();
         h.frame(vec![Event::PointerMoved(center)]);
         h.button(center, true);
-        for (x, expected) in [(rail.rect.left(), -15.0), (rail.rect.right(), 15.0), (center.x, 0.0)] {
+        for (x, expected) in [(rail.rect.left(), -45.0), (rail.rect.right(), 45.0), (center.x, 0.0)] {
             h.frame(vec![Event::PointerMoved(pos2(x, center.y))]);
             assert_eq!(h.ed().crop.as_ref().unwrap().angle, expected);
         }
         h.button(center, false);
+        // 半程仍可精调小角度，左右对称。
+        h.click(center + vec2(30.0, 0.0));
+        let small = h.ed().crop.as_ref().unwrap().angle;
+        assert!((1.0..=5.0).contains(&small));
+        h.click(center - vec2(30.0, 0.0));
+        assert_eq!(h.ed().crop.as_ref().unwrap().angle, -small);
     }
 }
 
