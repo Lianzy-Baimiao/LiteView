@@ -1,87 +1,74 @@
-# LiteView 轻量看图
+# <img src="assets/app.png" alt="" width="42" align="center"> LiteView
 
-**简体中文** · [English](README.en.md)
+**English** · [简体中文](README.zh-CN.md)
 
-[![许可 MIT](https://img.shields.io/badge/许可-MIT-blue?style=flat-square)](LICENSE)
-[![赞赏 爱发电](https://img.shields.io/badge/赞赏-爱发电-946ce6?style=flat-square)](https://ifdian.net/a/lianzy)
+LiteView is a lightweight, offline image viewer and editor written in Rust. Browse photos in a folder, compare details at the same zoom level, or cover private information before sharing a screenshot. Press **E** to edit or **M** to redact in the same window. LiteView runs without ads or a background service.
 
-Rust 编写的轻量图片查看器：同文件夹翻图、鼠标滚轮缩放、GIF 自动播放与逐帧查看；
-自带画图级编辑，以及马赛克、模糊、涂抹和纯色打码。现代扁平界面，中英文，跟随系统深浅色。
+**[Microsoft Store](https://apps.microsoft.com/detail/9PCG7D394JFC)** · **[Download from GitHub](https://github.com/Lianzy-Baimiao/LiteView/releases/latest)** · [Installation](docs/INSTALL.md#english-quick-start) · [Shortcuts](#shortcuts)
 
-> Windows 上的看图、编辑和打码是主要使用范围；可从 [Microsoft Store](https://apps.microsoft.com/detail/9PCG7D394JFC) 或 [GitHub Releases](https://github.com/Lianzy-Baimiao/LiteView/releases/latest) 安装。各版本的更新见 [更新日志](docs/CHANGELOG.md)，还没做完的事见 [TODO](docs/TODO.md)。
+![LiteView showing a mountain lake at 100% with the floating toolbar visible](docs/images/readme-v1.19.0/viewer.png)
 
-## 界面预览
+## Browse a folder
 
-以下截图来自已发布的 Windows 1.0.0 正式版（2026-10-17），不是界面设计稿；之后的版本工具栏平时隐藏，部分按钮和菜单有调整。
-图片为原创演示素材，资料卡为虚构数据；文字、箭头和马赛克均由 LiteView 实际操作生成。[截图来源与复现方法](docs/images/store-v1.0.0/README.md)
+- Use **←** and **→** to move between images. Hold either key to keep going. In **Settings → Viewing**, set the interval from 100 to 2,000 ms or reverse the wheel direction for browsing and zooming independently.
+- Move the pointer to the bottom to reveal the toolbar. Turn on thumbnails, then scroll or drag the strip and click a preview to jump to that image. Lock zoom to compare pictures of the same size at the same position.
+- On Windows, press **F5** after changing the sort order in File Explorer. LiteView can follow the order in a regular folder. Search results, libraries and other file managers may fall back to sorting by name.
+- When a full image exceeds the memory budget, **Load reduced preview** can open a read-only view of some static PNGs and, on Windows, baseline JPEGs. The source file must be at most 128 MiB. The preview is limited to 2,048 pixels on the long side. [Memory measurements (Chinese)](docs/performance-1.18.md)
 
-### 看图 · 深色主题
+## Edit and redact
 
-内容优先，鼠标移到窗口底部时出现浮动工具栏，提供翻图、缩放、旋转与编辑入口。
+Press **E** to crop, straighten, resize, rotate or annotate a still image. Choose a preset or enter a custom crop ratio. Drag the handles to adjust an arrow before committing it.
 
-![LiteView 深色看图界面：原创山湖插画与底部浮动工具栏](docs/images/store-v1.0.0/zh-cn-viewer.png)
+![Dark editor with an adjustable arrow pointing to snow on the ridge](docs/images/readme-v1.19.0/en-us-editor.png)
 
-### 编辑 · 文字与箭头标注
+Press **M** and choose a brush or rectangle. **Solid** follows the primary color, initially black. Click **Cover color** to pick a separate color, or select **Follow primary** to link them again. Mosaic, blur and smudge have adjustable strength. Saving a redacted image removes EXIF data and embedded thumbnails.
 
-在同一窗口进入编辑，添加中文文字、绘制箭头，并调整形状控制点。
+![Light editor with two solid rectangles covering a fictional phone number and email](docs/images/readme-v1.19.0/en-us-redaction.png)
 
-![LiteView 编辑界面：在图片上添加中文文字和可调整的箭头](docs/images/store-v1.0.0/zh-cn-editor.png)
+## Work with animations
 
-### 打码 · 框选马赛克
+Play GIF, APNG and animated WebP files, adjust playback speed or pause and step through frames. Right-click to choose **Copy animation file** or **Copy current frame**. By default, **Ctrl+C** copies the original file for GIFs and the current frame for other animations. Keep the source file in place until you paste it. You can also export a frame as a still image.
 
-使用画笔或框选打码。马赛克、模糊和涂抹可调强度，纯色覆盖默认跟随主色（初始为黑色）。点击「覆盖颜色」色块可单独选色，点击「跟随主色」可恢复联动。
+![A GIF paused on frame 4 of 48 with the timeline and speed controls visible](docs/images/readme-v1.19.0/animation.png)
 
-![LiteView 打码界面：用框选马赛克遮挡虚构联系电话和邮箱](docs/images/store-v1.0.0/zh-cn-redaction.png)
+[Screenshots from the Windows 1.19.0 release](docs/images/README.md) use original artwork and fictional contact details.
 
-### 动图 · 暂停与逐帧查看
+## Formats and settings
 
-暂停 GIF，前后逐帧查看，也可以单独导出当前帧。
+- Open common bitmap formats, SVG, JPEG XL, embedded RAW previews and flattened PSD images. On Windows, HEIC and AVIF support depends on installed codecs. Silent WebM playback requires the VP9 Video Extensions and supports files up to 64 MiB.
+- Choose English or Simplified Chinese in **Settings → General**. Switch between light, dark and system themes. Other windows pick up saved appearance and language settings when they regain focus.
+- In **Settings → Viewing**, choose a background color or pin the toolbar. Windows also supports printing and borderless viewing. In the **Window** menu, choose whether to keep the window size fixed or let it follow the image.
+- Set **Margin opacity** from 0% to 100% in a floating borderless window. Restart in borderless mode once to enable desktop transparency. Maximized, full-screen and editing windows stay opaque.
 
-![LiteView 动图界面：暂停在 GIF 第 4 帧，显示逐帧按钮、时间轴和速度](docs/images/store-v1.0.0/zh-cn-animation.png)
+## Download and platforms
 
-## 功能
+- **Windows 10 or 11 x64** is the primary platform. [Microsoft Store](https://apps.microsoft.com/detail/9PCG7D394JFC) builds are signed by Microsoft and update automatically after review. [GitHub Releases](https://github.com/Lianzy-Baimiao/LiteView/releases) offers a portable ZIP and a per-user installer that runs without administrator privileges.
+- **Linux x64 and macOS Intel or Apple Silicon** packages are built and unit-tested on GitHub Actions. Full desktop testing on these platforms is still pending.
+- Each release includes SHA-256 checksums and third-party licenses. GitHub builds are unsigned and macOS builds are unnotarized. See the [installation guide](docs/INSTALL.md#english-quick-start) for first-launch instructions.
 
-- 看图：同文件夹翻图（按住连续翻）、滚轮缩放、锁定缩放、全屏、窗口置顶。在「设置 → 查看」中可分别反转滚轮缩放和翻图方向，也可以让底部工具栏始终显示。右键选「打开文件…」可在当前窗口打开其他文件夹的图片。
-- 图片周围的留白默认跟随主题。在「设置 → 查看 → 背景」选「自定义…」，点击色块即可更换留白颜色。图片本身、透明区的棋盘格和无边框透桌面效果不变。
-- Windows 无边框模式下可单独调「留白不透明度」：0% 透出桌面，50% 显示半透明底色，100% 显示实色。选「自动」恢复原来的行为。普通窗口、最大化、全屏与编辑时保持不透明；若刚从普通窗口切到无边框，请在无边框状态下重启一次以启用桌面合成。
-- Windows：支持打印和无边框看图。无边框窗口默认随图片缩放；在右键菜单「窗口」中勾选「无边框时保留窗口大小」，换图或缩放时窗口就不再变大变小。「无边框时显示细边框」可独立开启。
-- 动图：GIF / APNG / 动态 WebP 自动播放、调速、逐帧、导出当前帧，大动图超出缓存时后台按需解码；Windows 上装了系统的「VP9 视频扩展」后能打开带透明的 WebM 表情包。
-- 格式：常见位图、SVG（放大后按屏幕重画，不发虚）、JPEG XL、RAW 内嵌预览、PSD 合并图；HEIC / AVIF 等在 Windows 上依赖系统解码扩展。并非任意格式都能无条件打开。
-- 编辑：裁剪（含自定义比例和拉直）、缩放、旋转、形状、文字、画笔、撤销重做；动图仅查看，不进入编辑。
-- 打码：马赛克、模糊、涂抹、纯色，画笔或框选。保存时重新编码，并去掉 EXIF / 缩略图等可能泄露原内容的数据；覆盖前确认、原子写入。
-- 运行时离线，无广告、无后台常驻服务；MIT 开源。
+## Shortcuts
 
-## 下载与平台
-
-[Microsoft Store](https://apps.microsoft.com/detail/9PCG7D394JFC) · [最新版本](https://github.com/Lianzy-Baimiao/LiteView/releases/latest) · [全部版本](https://github.com/Lianzy-Baimiao/LiteView/releases) · [安装说明](docs/INSTALL.md) · [隐私政策](docs/PRIVACY.md)
-
-- Windows 10 / 11 x64 优先。商店版由微软签名、自动更新；新版本要等微软审核通过才推送，一般比 GitHub 晚几小时到几天。
-- GitHub Releases 提供 Windows 绿色版和当前用户安装包（不需要管理员权限），以及 Linux x64、macOS Intel / Apple Silicon 的包。Linux 和 macOS 的包由 CI 构建并跑单元测试，还没在真机上完整验证。
-- 发布包附第三方许可和 SHA-256 校验值。GitHub 上的包没有代码签名，macOS 包没有公证，第一次打开时系统可能拦截，注意事项见安装说明。
-
-## 快捷键
-
-| 操作 | 快捷键 |
+| Action | Shortcut |
 |---|---|
-| 打开 / 粘贴 | Ctrl+O / Ctrl+V |
-| 上一张 / 下一张 | ← / →（按住连续翻） |
-| 刷新文件夹顺序 | F5 |
-| 适应窗口 / 原始大小 | Ctrl+0 / Ctrl+1 |
-| 全屏 / 无边框（Windows） | F11 / Ctrl+B |
-| 编辑 / 打码 | E / M |
-| 复制图片 / 保存 | Ctrl+C / Ctrl+S |
-| 打印（Windows） | Ctrl+P |
-| 动图播放暂停 / 前后帧 | Space / , / . |
-| 图片信息 / 关闭窗口 | I / Esc 或 Ctrl+W（双击关闭可在设置里选） |
+| Open / paste | Ctrl+O / Ctrl+V |
+| Previous / next image | ← / → (hold to keep going) |
+| Refresh folder order | F5 |
+| Fit to window / actual size | Ctrl+0 / Ctrl+1 |
+| Full screen / borderless (Windows) | F11 / Ctrl+B |
+| Edit / redact | E / M |
+| Copy / save | Ctrl+C / Ctrl+S |
+| Print (Windows) | Ctrl+P |
+| Play or pause animation / previous or next frame | Space / , / . |
+| Image info / close the window | I / Esc or Ctrl+W (double-click can close it too, see Settings) |
 
-表中列出默认按键。在「设置 → 快捷键」里可以分别修改查看和编辑快捷键，点击要修改的键位后直接按下新组合。
+The table shows the defaults. In **Settings → Shortcuts**, choose viewing or editing, click a shortcut and press the new key combination.
 
-## 从源码构建
+## Building from source
 
-Rust 1.95+；建议使用当前 stable 工具链。
+Use Rust 1.95 or newer. The current stable toolchain is recommended.
 
-- Windows 推荐 MSVC 工具链和 Visual Studio C++ Build Tools；GNU/MinGW 的本机路径配置见 [.cargo/config.example.toml](.cargo/config.example.toml)。
-- Ubuntu 构建依赖：
+- On Windows, use the MSVC toolchain with Visual Studio C++ Build Tools. For GNU/MinGW local paths, see [.cargo/config.example.toml](.cargo/config.example.toml).
+- Install the build dependencies on Ubuntu.
 
 ```sh
 sudo apt-get install libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
@@ -93,8 +80,10 @@ cargo clippy --locked --release --all-targets -- -D warnings
 cargo build --locked --release
 ```
 
-发布与本地打包流程见 [RELEASING](docs/RELEASING.md)。
+Releasing and local packaging are described in [RELEASING](docs/RELEASING.md) (Chinese).
 
 ## License
 
-[MIT](LICENSE)。第三方依赖和图标保留各自的许可，见 [第三方声明](THIRD-PARTY-NOTICES.md) 和发布包里生成的 LICENSES.html。
+[MIT](LICENSE). Third-party dependencies and icons retain their own licenses. See [third-party notices](THIRD-PARTY-NOTICES.md) and the generated LICENSES.html in release packages.
+
+[Privacy](docs/PRIVACY.md#english) · [Changelog (Chinese)](docs/CHANGELOG.md) · [Roadmap (Chinese)](docs/TODO.md) · [Support on Afdian](https://ifdian.net/a/lianzy)

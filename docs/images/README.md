@@ -1,5 +1,13 @@
 # README 预览图
 
+## Windows v1.19.0
+
+[当前截图](readme-v1.19.0/)来自 [v1.19.0 正式版](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.19.0) 的 Windows x64 绿色包。EXE 的 SHA-256 为 `bf3f1ee6646c7179ee03f20c8fe79fc1a2a2d589301bb13a46319f0c8c40a879`。
+
+在 125% 缩放下用独立配置回放 `LITEVIEW_SCRIPT`，通过 `shot` 取得 1500 × 975 像素的实际客户区。使用 [演示素材](../../packaging/store_screenshots.py)，在深色主题中查看山湖插画、添加文字和箭头、将 GIF 暂停在第 4 帧，在浅色主题中用跟随主色的纯色矩形遮住虚构电话和邮箱。中英文各四次回放均成功，编辑和打码结果均已保存验证。看图和动图截图的中英文文件哈希相同，两种语言共用。
+
+## 历史开发预览
+
 - 截图日期：2026-10-14。
 - 程序：LiteView v0.1.0 开发预览；源码基线 `f7d2cc7`（Windows release）。
 - 环境：Windows，125% DPI；应用客户区 1200×780 逻辑像素，PNG 为 1500×975 像素。
