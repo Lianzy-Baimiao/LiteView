@@ -2,6 +2,14 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.20.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.20.0)（2026-12-17）
+
+作者：lianzy
+
+- **看图时快速旋转**。单击底部旋转按钮可顺时针旋转 90°。点击旁边的下拉箭头，可选顺时针 90°、逆时针 90°、180°，或选择「拉直照片…」直接进入裁剪预览。
+- **照片拉直范围扩大到 ±45°**。滑杆中间适合微调地平线，两端可快速调整大角度。点击「−1°」「+1°」每次调整一度，也可直接输入角度，精确到 0.1°。
+- **预览后再保存**。默认自动裁去空白边缘。角度越大，裁去的画面通常越多。可在预览中重置角度，满意后按 Enter 应用，再按 Ctrl+S 保存。
+
 ## [v1.19.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.19.0)（2026-12-17）
 
 作者：lianzy
