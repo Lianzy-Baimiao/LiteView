@@ -2,6 +2,9 @@
 
 [English](README.md) · **简体中文**
 
+[![MIT 开源协议](https://img.shields.io/badge/开源协议-MIT-blue?style=flat-square)](LICENSE)
+[![爱发电](https://img.shields.io/badge/赞赏-爱发电-946ce6?style=flat-square)](https://ifdian.net/a/lianzy)
+
 LiteView 是用 Rust 编写的轻量离线看图工具，无广告和后台常驻服务。打开照片后，可以在同一文件夹连续翻图、锁定缩放比例对比细节，也可以在分享截图前遮住敏感信息。按 **E** 进入编辑，按 **M** 直接打码。
 
 **[微软商店](https://apps.microsoft.com/detail/9PCG7D394JFC)** · **[GitHub 下载](https://github.com/Lianzy-Baimiao/LiteView/releases/latest)** · [安装说明](docs/INSTALL.md) · [快捷键](#快捷键)
@@ -86,4 +89,4 @@ cargo build --locked --release
 
 [MIT](LICENSE)。第三方依赖和图标保留各自的许可，见 [第三方声明](THIRD-PARTY-NOTICES.md) 和发布包里生成的 LICENSES.html。
 
-[隐私政策](docs/PRIVACY.md) · [更新日志](docs/CHANGELOG.md) · [待办事项](docs/TODO.md) · [赞赏作者](https://ifdian.net/a/lianzy)
+[隐私政策](docs/PRIVACY.md) · [更新日志](docs/CHANGELOG.md) · [待办事项](docs/TODO.md)

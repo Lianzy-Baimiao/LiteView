@@ -2,6 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+[![MIT License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+[![Support on Afdian](https://img.shields.io/badge/Support-Afdian-946ce6?style=flat-square)](https://ifdian.net/a/lianzy)
+
 LiteView is a lightweight, offline image viewer and editor written in Rust. Browse photos in a folder, compare details at the same zoom level, or cover private information before sharing a screenshot. Press **E** to edit or **M** to redact in the same window. LiteView runs without ads or a background service.
 
 **[Microsoft Store](https://apps.microsoft.com/detail/9PCG7D394JFC)** · **[Download from GitHub](https://github.com/Lianzy-Baimiao/LiteView/releases/latest)** · [Installation](docs/INSTALL.md#english-quick-start) · [Shortcuts](#shortcuts)
@@ -86,4 +89,4 @@ Releasing and local packaging are described in [RELEASING](docs/RELEASING.md) (C
 
 [MIT](LICENSE). Third-party dependencies and icons retain their own licenses. See [third-party notices](THIRD-PARTY-NOTICES.md) and the generated LICENSES.html in release packages.
 
-[Privacy](docs/PRIVACY.md#english) · [Changelog (Chinese)](docs/CHANGELOG.md) · [Roadmap (Chinese)](docs/TODO.md) · [Support on Afdian](https://ifdian.net/a/lianzy)
+[Privacy](docs/PRIVACY.md#english) · [Changelog (Chinese)](docs/CHANGELOG.md) · [Roadmap (Chinese)](docs/TODO.md)
