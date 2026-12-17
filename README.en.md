@@ -65,6 +65,7 @@ Pause a GIF, step backward and forward one frame at a time, or export the curren
 |---|---|
 | Open / paste | Ctrl+O / Ctrl+V |
 | Previous / next image | ← / → (hold to keep going) |
+| Refresh folder order | F5 |
 | Fit to window / actual size | Ctrl+0 / Ctrl+1 |
 | Full screen / borderless (Windows) | F11 / Ctrl+B |
 | Edit / redact | E / M |
