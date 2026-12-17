@@ -9,12 +9,12 @@ use crate::app::App;
 
 impl App {
     pub(crate) fn edit_keys(&mut self, ctx: &egui::Context, ed: &mut Editor) {
+        if self.dialog.is_some() || self.settings_page.is_some() || self.printing() || ed.resize.is_some() || ed.save_options.is_some() || ed.busy() {
+            return;
+        }
         let dropped: Option<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).next());
         if let Some(p) = dropped {
             self.paste_file(p);
-        }
-        if self.dialog.is_some() || self.settings_page.is_some() || self.printing() || ed.resize.is_some() || ed.save_options.is_some() || ed.saving {
-            return;
         }
         // 工具栏菜单接收 Enter / Esc / 方向键；关闭菜单的那一帧也不触发裁剪动作。
         if ed.crop.is_some() && (ed.popup_was_open || ctx.any_popup_open()) {
@@ -31,8 +31,8 @@ impl App {
         }
         for action in self.settings.shortcuts.pressed(ctx, Mode::Edit, typing) {
             match action {
-                Action::Cut => self.edit_cut(ed),
-                Action::Copy => self.edit_copy(ed),
+                Action::Cut => self.edit_copy(ed, super::CopyThen::Cut),
+                Action::Copy => self.edit_copy(ed, super::CopyThen::Stay),
                 Action::Paste => self.edit_paste(),
                 Action::CropSelection => self.edit_crop(ed),
                 Action::Undo => self.edit_undo(ed),
@@ -70,6 +70,9 @@ impl App {
                 Action::Smaller | Action::Larger => self.adjust_size(ed, action == Action::Larger),
                 Action::Swap => std::mem::swap(&mut self.settings.color1, &mut self.settings.color2),
                 _ => {}
+            }
+            if ed.busy() {
+                return;
             }
         }
         if typing { return; }

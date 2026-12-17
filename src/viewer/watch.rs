@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecursiveMode, Watcher};
 
@@ -15,21 +15,6 @@ pub struct Changes {
     pub list: bool,
     /// 内容可能变了的图片（含被删除、改名的）
     pub paths: Vec<PathBuf>,
-}
-
-/// 对照写入后的版本，避免将紧随保存的外部修改也当成本程序的通知。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileStamp {
-    len: u64,
-    modified: SystemTime,
-    created: Option<SystemTime>,
-}
-
-impl FileStamp {
-    pub(crate) fn read(path: &Path) -> Option<Self> {
-        let meta = path.metadata().ok()?;
-        Some(Self { len: meta.len(), modified: meta.modified().ok()?, created: meta.created().ok() })
-    }
 }
 
 pub struct Watch {

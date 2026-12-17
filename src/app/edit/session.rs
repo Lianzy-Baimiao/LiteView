@@ -16,6 +16,7 @@ impl App {
             self.with_editor(|app, ed| app.switch_tool(ed, tool));
             return;
         }
+        self.paste_epoch += 1;
         let t = tr();
         let Some(d) = self.decoded().cloned() else {
             // 只显示着缩略图：解码原图，到了再进入
@@ -65,12 +66,10 @@ impl App {
 
     /// 退出编辑，回到查看：显示最近保存的结果；没保存过就显示原图并恢复进入前的旋转
     pub(crate) fn exit_edit(&mut self, ed: Box<Editor>) {
+        self.paste_epoch += 1;
         // 剪贴板来的图、结果已经复制回剪贴板：退出后显示复制出去的结果（没有文件可回退）
-        if ed.src.clipboard
-            && ed.copied_rev == Some(ed.doc.rev)
-            && ed.doc.modified()
-            && let Some(c) = &mut self.cur
-        {
+        let use_edited_pixels = ed.src.clipboard && ed.copied_rev == Some(ed.doc.rev) && ed.doc.modified();
+        if use_edited_pixels && let Some(c) = &mut self.cur {
             c.loaded = Some(Ok(std::sync::Arc::new(crate::decode::from_rgba(ed.doc.image.clone(), "PNG"))));
         }
         let Some(l) = self.cur.as_ref().and_then(|c| c.loaded.clone()) else {
@@ -80,7 +79,8 @@ impl App {
         };
         let pending = self.pending_reset;
         self.on_loaded(l);
-        if !ed.saved_once {
+        // 进入编辑时已把旋转和翻转写入画布，只有回退到原图时才恢复查看变换。
+        if !ed.saved_once && !use_edited_pixels {
             self.view.xf = ed.xf_before;
         }
         // 尺寸没变时保持缩放与位置
@@ -164,7 +164,7 @@ impl App {
 
     /// 要离开编辑（取消、Esc、关闭窗口、打开别的图）：有没保存的修改时先询问
     pub(crate) fn edit_request_exit(&mut self, ed: &mut Editor, after: Option<After>) {
-        if ed.saving {
+        if ed.busy() {
             return;
         }
         self.edit_finalize(ed);
@@ -260,6 +260,34 @@ mod tests {
     }
 
     #[test]
+    fn temporary_references_do_not_keep_a_sparse_selection_above_budget() {
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(768, 256), "PNG"));
+        app.enter_edit(Tool::Select);
+        let mut ed = app.editor.take().unwrap();
+        ed.doc.set_limits(10, 256 * 256 * 4);
+        ed.doc.image_mut().put_pixel(1, 1, image::Rgba([255; 4]));
+        for moving in [false, true] {
+            let old = std::sync::Arc::downgrade(&ed.doc.image);
+            app.edit_select_all(&mut ed);
+            if moving {
+                app.lift(&mut ed);
+                let f = ed.floating.as_mut().unwrap();
+                f.rect = f.rect.translate(vec2(1.0, 0.0));
+                app.commit_floating(&mut ed);
+            } else {
+                app.edit_delete(&mut ed);
+            }
+            assert!(old.upgrade().is_none());
+            assert_eq!(ed.doc.image.get_pixel(1, 1).0, [0; 4]);
+            assert!(ed.doc.undo());
+            assert_eq!(ed.doc.image.get_pixel(1, 1).0, [255; 4]);
+        }
+    }
+
+    #[test]
     fn large_partial_selection_shares_the_viewer_canvas_and_restores_overlapping_pixels() {
         use crate::editor::IRect;
         use std::sync::Arc;
@@ -301,18 +329,63 @@ mod tests {
     }
 
     #[test]
+    fn failed_clipboard_write_preserves_selection_and_blocks_early_exit() {
+        use super::super::CopyThen;
+        use crate::app::Notice;
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(8, 6), "PNG"));
+        app.enter_edit(Tool::Select);
+        let pixels = RgbaImage::from_pixel(8, 6, image::Rgba([20, 90, 170, 255]));
+        let ed = app.editor.as_mut().unwrap();
+        ed.doc.replace(pixels.clone());
+        ed.sel = Some(ed.doc.full());
+        for then in [CopyThen::Stay, CopyThen::Cut, CopyThen::Exit] {
+            app.editor.as_mut().unwrap().copying = Some(then);
+            app.with_editor(|app, ed| app.edit_request_exit(ed, None));
+            assert!(app.dialog.is_none());
+            app.tx.send(Notice::EditCopied(Err("busy".into()))).unwrap();
+            app.poll_notices(&ctx);
+            let ed = app.editor.as_ref().unwrap();
+            assert!(!ed.busy() && ed.modified());
+            assert_eq!(ed.copied_rev, None);
+            assert_eq!(ed.sel, Some(ed.doc.full()));
+            assert_eq!(*ed.doc.image, pixels);
+        }
+        app.editor.as_mut().unwrap().copying = Some(CopyThen::Cut);
+        app.tx.send(Notice::EditCopied(Ok(()))).unwrap();
+        app.poll_notices(&ctx);
+        let ed = app.editor.as_mut().unwrap();
+        assert!(ed.sel.is_none() && ed.doc.image.pixels().all(|p| p.0 == [0; 4]));
+        assert!(ed.doc.undo());
+        ed.copying = Some(CopyThen::Exit);
+        app.tx.send(Notice::EditCopied(Ok(()))).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.editor.is_none());
+        assert_eq!(**app.decoded().unwrap().first_image(), pixels);
+    }
+
+    #[test]
     fn leaving_a_copied_clipboard_document_keeps_its_pixels_and_alpha() {
         use std::sync::Arc;
         let ctx = egui::Context::default();
         let settings = Settings { ask_default_app: false, ..Default::default() };
         let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
         app.show_pasted(crate::decode::from_rgba(RgbaImage::new(13, 7), "PNG"));
+        app.view.xf.rotate(true);
+        app.enter_edit(Tool::Select);
+        let unchanged = app.editor.take().unwrap();
+        assert_eq!(unchanged.doc.image.dimensions(), (7, 13));
+        app.exit_edit(unchanged);
+        assert_eq!(app.view.xf.rotation, 1);
         app.enter_edit(Tool::Select);
         let mut ed = app.editor.take().unwrap();
         ed.doc.replace(RgbaImage::from_pixel(601, 177, image::Rgba([12, 34, 56, 128])));
         ed.copied_rev = Some(ed.doc.rev);
         let edited = ed.doc.image.clone();
         app.exit_edit(ed);
+        assert!(app.view.xf.is_identity());
         let result = app.decoded().unwrap();
         assert!(Arc::ptr_eq(result.first_image(), &edited));
         assert!(result.info.has_alpha && result.info.translucent);

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use egui::{Pos2, Rect, pos2, vec2};
 use image::RgbaImage;
 
-use super::{Drag, Editor, Floating, FloatingOrigin, Tool};
-use crate::app::{App, Dialog};
+use super::{CopyThen, Drag, Editor, Floating, FloatingOrigin, Tool};
+use crate::app::{App, Dialog, Notice};
 use crate::editor::history::Saved;
 use crate::editor::stroke::Effect;
 use crate::editor::{IRect, ops};
@@ -171,31 +171,40 @@ impl App {
         ed.sel = ed.sel.map(|s| s.intersect(&full)).filter(|s| !s.is_empty());
     }
 
-    /// 复制：浮动选区 / 选区 / 整张图（整张时记下，剪贴板来的图退出时不再询问）
-    pub(crate) fn edit_copy(&mut self, ed: &mut Editor) {
+    /// 剪切和退出都要等剪贴板确认写入，失败时仍能重试或另存。
+    pub(crate) fn edit_copy(&mut self, ed: &mut Editor, then: CopyThen) {
+        if ed.busy() || ed.drag.is_some() || (then == CopyThen::Cut && ed.sel.is_none() && ed.floating.is_none()) {
+            return;
+        }
         self.commit_shape(ed);
         self.commit_text(ed);
-        let img = if let Some(f) = &ed.floating {
+        let img = if then == CopyThen::Exit {
+            ed.doc.image.clone()
+        } else if let Some(f) = &ed.floating {
             float_pixels(f)
-        } else if let Some(r) = ed.sel {
-            if r == ed.doc.full() { ed.doc.image.clone() } else { Arc::new(ops::extract(&ed.doc.image, r)) }
+        } else if let Some(r) = ed.sel.filter(|r| *r != ed.doc.full()) {
+            Arc::new(ops::extract(&ed.doc.image, r))
         } else {
-            ed.copied_rev = Some(ed.doc.rev);
             ed.doc.image.clone()
         };
-        self.copy_rgba(img);
+        ed.copying = Some(then);
+        self.spawn(move || Some(Notice::EditCopied(crate::clipboard::set_image(img))));
     }
 
-    /// 整张图复制到剪贴板（「复制到剪贴板并退出」）
-    pub(crate) fn edit_copy_all(&mut self, ed: &mut Editor) {
-        ed.copied_rev = Some(ed.doc.rev);
-        self.copy_rgba(ed.doc.image.clone());
-    }
-
-    pub(crate) fn edit_cut(&mut self, ed: &mut Editor) {
-        if ed.floating.is_some() || ed.sel.is_some() {
-            self.edit_copy(ed);
-            self.edit_delete(ed);
+    pub(crate) fn edit_copied(&mut self, ed: &mut Editor, result: Result<(), String>) {
+        let Some(then) = ed.copying.take() else { return };
+        let ok = result.is_ok();
+        self.show_toast(crate::app::actions::copy_message(result));
+        if !ok {
+            ed.after = None;
+            return;
+        }
+        let whole = then == CopyThen::Exit || (ed.floating.is_none() && ed.sel.is_none_or(|r| r == ed.doc.full()));
+        ed.copied_rev = whole.then_some(ed.doc.rev);
+        match then {
+            CopyThen::Stay => {}
+            CopyThen::Cut => self.edit_delete(ed),
+            CopyThen::Exit => ed.leave = true,
         }
     }
 

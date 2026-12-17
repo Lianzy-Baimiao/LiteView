@@ -366,6 +366,30 @@ mod tests {
     }
 
     #[test]
+    fn jxl_detects_alpha_after_an_opaque_first_frame() {
+        // libjxl 0.13.0 无损编码的两帧 6×4 RGBA 图，透明度分别为 255 和 128。
+        let data = [
+            255, 10, 24, 64, 65, 19, 0, 88, 19, 8, 0, 16, 0, 0, 96, 0, 75, 24, 139, 21,
+            194, 73, 194, 229, 236, 15, 0, 0, 8, 0, 0, 0, 0, 0, 0, 236, 15, 0, 0, 0, 8, 0,
+            80, 0, 0, 104, 0, 75, 24, 139, 21, 194, 73, 67, 162, 157, 1, 0, 0, 192, 1, 0, 0,
+            128, 252, 1, 0, 0, 1, 0, 0, 0, 0,
+        ];
+        for anim_cache in [0, 1024] {
+            let decoded = decode_bytes(&data, "jxl", &Options { anim_cache, ..Default::default() }).unwrap();
+            assert!(decoded.info.has_alpha && !decoded.info.translucent);
+            let mut frames = AnimationFrames::new(Arc::new(decoded), egui::Context::default());
+            for index in [0, 1, 0] {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while !frames.request(index, false).unwrap() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(frames.translucent(), index == 1);
+            }
+        }
+    }
+
+    #[test]
     fn lossless_jxl_animation_matches_original_apng_pixels_and_timeline() {
         let png = decode_bytes(include_bytes!("../../tests/fixtures/animation.png"), "png", &Options::default()).unwrap();
         let jxl = decode_bytes(include_bytes!("../../tests/fixtures/animation.jxl"), "jxl", &Options::default()).unwrap();

@@ -50,12 +50,14 @@ fn source_limit_applies_to_memory_and_file_inputs() {
 #[test]
 fn jpeg_preload_counts_odd_pyramid_levels_and_allows_an_exact_fit() {
     let path = std::env::temp_dir().join(format!("liteview-preload-{}.jpg", std::process::id()));
-    image::RgbImage::new(801, 601).save(&path).unwrap();
     let opts = Options::default();
-    let size = decode_file(&path, &opts).unwrap().bytes();
-    let load = |room| decode_file_while_active(&path, &opts, &AtomicBool::new(false), true, Some(room));
-    assert!(load(size - 1).is_none());
-    assert_eq!(load(size).unwrap().unwrap().bytes(), size);
+    let load = |room| read_pixels(&path, &opts, &AtomicBool::new(false), true, Some(room));
+    for (w, h) in [(801, 601), (37, 3001), (4097, 63)] {
+        image::RgbImage::new(w, h).save(&path).unwrap();
+        let size = decode_file(&path, &opts).unwrap().bytes();
+        assert!(load(size - 1).is_none());
+        assert_eq!(load(size).unwrap().unwrap().0.with_levels(&opts).bytes(), size);
+    }
     std::fs::remove_file(path).unwrap();
 }
 

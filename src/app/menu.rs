@@ -77,8 +77,20 @@ impl App {
             self.open_dialog(ui.ctx());
         }
         ui.separator();
+        let animated = self.is_animated();
+        for (label, action, tool) in [(t.edit, Action::Edit, super::edit::Tool::Select), (t.mosaic, Action::Redact, super::edit::Tool::Redact)] {
+            let button = egui::Button::new(label).shortcut_text(self.settings.shortcuts.view(action));
+            let response = ui.add_enabled(has_img && !animated, button);
+            if animated {
+                response.on_disabled_hover_text(t.anim_no_edit);
+            } else if response.clicked() {
+                ui.close();
+                self.enter_edit(tool);
+            }
+        }
+        ui.separator();
         let copy = self.settings.shortcuts.view(Action::Copy);
-        if self.is_animated() {
+        if animated {
             let (file_key, frame_key) = if self.copy_defaults_to_file() { (copy, String::new()) } else { (String::new(), copy) };
             if item(ui, t.copy_animation, file_key, has_file) {
                 self.copy_animation_file();
@@ -88,22 +100,11 @@ impl App {
                 self.copy_frame();
                 ui.close();
             }
-        } else {
-            if item(ui, t.edit, self.settings.shortcuts.view(Action::Edit), has_img) {
-                ui.close();
-                self.enter_edit(super::edit::Tool::Select);
-            }
-            if item(ui, t.mosaic, self.settings.shortcuts.view(Action::Redact), has_img) {
-                ui.close();
-                self.enter_edit(super::edit::Tool::Redact);
-            }
-            ui.separator();
-            if item(ui, t.copy_image, copy, has_img) {
-                self.copy_image();
-                ui.close();
-            }
+        } else if item(ui, t.copy_image, copy, has_img) {
+            self.copy_image();
+            ui.close();
         }
-        let save_label = if self.is_animated() { t.export_frame } else { t.save_as };
+        let save_label = if animated { t.export_frame } else { t.save_as };
         if item(ui, save_label, self.settings.shortcuts.view(Action::SaveAs), has_img) {
             ui.close();
             self.save_as();
@@ -317,6 +318,29 @@ impl App {
                 self.save_settings();
             }
         }
+    }
+}
+
+#[test]
+fn animation_menu_keeps_editing_disabled_and_both_copy_actions_available() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+    let loader = crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20);
+    let mut app = App::new(settings, loader, Default::default(), &ctx);
+    let image = crate::decode::decode_bytes(include_bytes!("../../tests/fixtures/animation.webp"), "webp", &Default::default()).unwrap();
+    app.cur = Some(super::Current {
+        path: "animated.webp".into(), loaded: Some(Ok(std::sync::Arc::new(image))), preview: None, since: std::time::Instant::now(), clipboard: false,
+    });
+    let out = ctx.run_ui(Default::default(), |ui| app.menu_items(ui));
+    let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+    let t = tr();
+    for (label, disabled) in [(t.edit, true), (t.mosaic, true), (t.copy_animation, false), (t.copy_frame, false)] {
+        // egui 会把快捷键附在按钮的无障碍名称后面。
+        let (_, node) = nodes.iter().find(|(_, n)| {
+            n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|text| text.starts_with(label))
+        }).unwrap_or_else(|| panic!("missing {label}"));
+        assert_eq!(node.is_disabled(), disabled, "{label}");
     }
 }
 

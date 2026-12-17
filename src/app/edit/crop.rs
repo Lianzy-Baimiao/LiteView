@@ -136,7 +136,7 @@ impl App {
         let t = tr();
         let weak = crate::ui::theme::palette(ui.ctx()).text_weak;
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        ui.add_enabled_ui(!ed.saving, |ui| {
+        ui.add_enabled_ui(!ed.busy(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().button_padding = vec2(8.0, 4.0);
                 ui.label(t.crop_ratio).on_hover_text(t.crop_hint);

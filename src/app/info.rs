@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Align2, Area, Id, Order, RichText, Stroke, vec2};
 
-use super::App;
+use super::{App, FileStamp};
 use crate::decode::Info;
 use crate::i18n::{fill, tr};
 use crate::ui::{icons::Icon, theme, widgets};
@@ -254,15 +254,22 @@ impl App {
                 return;
             }
         };
-        self.loader.forget(from);
         if let Some(f) = self.folder.files.iter_mut().find(|p| p.as_path() == from) {
             *f = to.clone();
         }
         if let Some(c) = self.cur.as_mut().filter(|c| c.path == from) {
             c.path = to.clone();
-            if let Some(l) = c.loaded.clone() {
-                self.loader.insert(&to, l);
+            // 文件监听可能还在合并外部写入和改名通知。只搬移同一版本、同一解码方式的缓存。
+            let stamp = FileStamp::read(&to);
+            if stamp.is_some() && stamp == self.loader.file_stamp(from) && from.extension() == to.extension() {
+                self.loader.renamed(from, &to);
+            } else {
+                self.loader.forget(from);
+                self.reload_current();
             }
+            self.remember_save(&to, stamp);
+        } else {
+            self.loader.forget(from);
         }
         self.info = None;
         self.title.clear();
@@ -307,6 +314,39 @@ mod tests {
         assert_eq!(super::rename_file(&to, "photo.png").unwrap(), None, "same name: nothing to do");
         assert_eq!(super::rename_file(&to, "bad:name.png").unwrap(), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rename_reloads_a_replacement_before_the_watcher_fires() {
+        use crate::app::App;
+        use crate::settings::Settings;
+        use crate::viewer::loader::Loader;
+        let dir = std::env::temp_dir().join(format!("liteview-rename-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.png");
+        let dest = dir.join("new.png");
+        image::RgbaImage::new(12, 8).save(&path).unwrap();
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, sort_explorer: false, preload: 0, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(1, Default::default(), 1 << 20), Default::default(), &ctx);
+        let load = |app: &mut App| {
+            let start = std::time::Instant::now();
+            while app.current_info().is_none() {
+                assert!(start.elapsed().as_secs() < 5);
+                app.poll_loader(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            app.current_info().unwrap().width
+        };
+        app.open_path(path.clone(), &ctx);
+        assert_eq!(load(&mut app), 12);
+        assert_eq!(app.loader.file_stamp(&path), super::FileStamp::read(&path));
+        image::RgbaImage::new(250, 200).save(&path).unwrap();
+        app.do_rename(&path, "new.png");
+        assert_eq!(load(&mut app), 250);
+        assert_eq!(app.folder.current(), Some(dest.as_path()));
+        std::fs::remove_file(dest).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

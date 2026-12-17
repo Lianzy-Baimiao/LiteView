@@ -106,7 +106,7 @@ impl App {
         self.edit_overlay(&ctx, ui.painter(), ed);
         self.crop_overlay(ui.painter(), ed);
         self.edit_cursor(&ctx, &resp, ed);
-        if matches!(ed.tool, Tool::Select | Tool::Redact) && ed.drag.is_none() {
+        if !ed.busy() && matches!(ed.tool, Tool::Select | Tool::Redact) && ed.drag.is_none() {
             resp.context_menu(|ui| self.edit_menu(ui, ed));
         }
         if !self.first_paint_logged {
@@ -189,10 +189,11 @@ impl App {
                 ed.size_hint = None;
             }
         }
-        if ed.saving {
+        if ed.busy() {
             let p = theme::palette(ctx);
             let c = self.canvas.center();
-            painter.text(c, egui::Align2::CENTER_CENTER, tr().saving, egui::FontId::proportional(15.0), p.text);
+            let status = if ed.saving { tr().saving } else { tr().copying };
+            painter.text(c, egui::Align2::CENTER_CENTER, status, egui::FontId::proportional(15.0), p.text);
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
@@ -254,11 +255,11 @@ impl App {
         let has_sel = ed.sel.is_some() || ed.floating.is_some();
         let item = |ui: &mut egui::Ui, text: &str, sc: String, on: bool| ui.add_enabled(on, egui::Button::new(text).shortcut_text(sc)).clicked();
         if item(ui, t.copy_image, self.settings.shortcuts.edit(Action::Copy), true) {
-            self.edit_copy(ed);
+            self.edit_copy(ed, super::CopyThen::Stay);
             ui.close();
         }
         if item(ui, t.cut, self.settings.shortcuts.edit(Action::Cut), has_sel) {
-            self.edit_cut(ed);
+            self.edit_copy(ed, super::CopyThen::Cut);
             ui.close();
         }
         if item(ui, t.paste, self.settings.shortcuts.edit(Action::Paste), true) {

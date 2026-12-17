@@ -520,6 +520,7 @@ impl App {
         if s.language != before.language {
             crate::i18n::set_language(s.language);
             self.title.clear();
+            self.info = None;
         }
         if s.accent != before.accent {
             theme::set_accent(s.accent.or_else(crate::platform::system_accent));
@@ -532,9 +533,9 @@ impl App {
             self.loader.set_options(super::decode_options(s));
         }
         let order = s.order();
-        if order != before.order() && self.folder.len() > 1 {
-            // 换成跟随资源管理器：重新问它；换成固定的排序：就地重排
-            if order.explorer {
+        if order != before.order() && (self.folder.scanning() || self.folder.len() > 1) {
+            // 扫描中要替换旧任务，否则它返回时会覆盖新排序。文件列表齐全时可就地重排。
+            if order.explorer || self.folder.scanning() {
                 self.folder.rescan(order, Some(ctx.clone()));
             } else {
                 self.folder.resort(order);
@@ -568,6 +569,39 @@ fn thumbnail_performance_hint(ui: &mut Ui, settings: &Settings) {
 mod tests {
     use super::*;
     use egui::{Event, Pos2, RawInput, Rect, accesskit::Role, pos2, vec2};
+
+    #[test]
+    fn changing_order_while_scanning_replaces_the_pending_result() {
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let settings = Settings { preload: 0, sort_explorer: false, ask_default_app: false, ..Default::default() };
+        let loader = crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20);
+        let mut app = App::new(settings, loader, Default::default(), &ctx);
+        let dir = std::env::temp_dir().join(format!("liteview-order-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let files = [dir.join("1.png"), dir.join("2.png")];
+        for file in &files {
+            std::fs::write(file, []).unwrap();
+        }
+        app.folder = crate::viewer::folder::Folder::open(&files[0], app.settings.order(), None);
+        app.view.xf.rotate(true);
+        let before = app.settings.clone();
+        app.settings.sort_desc = true;
+        app.apply_settings(&ctx, &before);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.folder.scanning() {
+            assert!(Instant::now() < deadline);
+            app.poll_loader(&ctx);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(app.folder.files, [files[1].clone(), files[0].clone()]);
+        assert_eq!(app.folder.index, 1);
+        assert_eq!(app.view.xf.rotation, 1);
+        for file in files {
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn changing_preload_updates_the_current_folder_immediately() {

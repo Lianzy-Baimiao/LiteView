@@ -371,6 +371,7 @@ strings! {
     edit_8bit: "编辑后保存为 8 位", "Saved as 8-bit after editing";
     edit_large: "图片很大，编辑可能会慢", "This image is large; editing may be slow";
     saving: "正在保存…", "Saving…";
+    copying: "正在复制…", "Copying…";
     cut: "剪切", "Cut";
     delete_sel: "删除", "Delete";
     // 对话框

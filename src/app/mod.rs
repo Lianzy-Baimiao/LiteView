@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
-use crate::decode::Options;
+use crate::decode::{FileStamp, Options};
 use crate::settings::Settings;
 use crate::ui::theme;
 use crate::viewer::folder::Folder;
@@ -35,21 +35,25 @@ use crate::viewer::loader::{Loaded, Loader};
 use crate::viewer::playback::Playback;
 use crate::viewer::texture::{AnimTexture, StillTextures};
 use crate::viewer::view::View;
-use crate::viewer::watch::FileStamp;
 
 /// 后台任务（复制、粘贴、删除、保存）回报给界面
 pub(crate) enum Notice {
     Toast(String),
     Appearance(u64, crate::settings::Appearance),
-    OpenPath(PathBuf),
-    Pasted(Box<crate::decode::Decoded>),
+    Paste(u64, Paste),
     Saved(PathBuf, Option<FileStamp>),
     /// 另一个实例发来的「打开这个文件」
     Remote(crate::single::Request),
     /// 编辑模式：保存完成
     EditSaved(Box<edit::SaveDone>),
-    /// 编辑模式：要粘贴的图（剪贴板 / 拖进来的文件）
-    EditPaste(std::sync::Arc<image::RgbaImage>),
+    EditCopied(Result<(), String>),
+}
+
+pub(crate) enum Paste {
+    File(PathBuf),
+    Image(Box<crate::decode::Decoded>),
+    Selection(std::sync::Arc<image::RgbaImage>),
+    Failed(&'static str),
 }
 
 pub(crate) struct Current {
@@ -150,6 +154,8 @@ pub struct App {
     pub(crate) fullscreen: bool,
     pub(crate) allow_close: bool,
     pub(crate) paste_seq: u32,
+    /// 粘贴解码可能晚于切图、进出编辑或下一次粘贴。只接受当前请求的结果。
+    paste_epoch: u64,
     titlebar_dark: Option<bool>,
     title: String,
     pub(crate) first_paint_logged: bool,
@@ -225,7 +231,7 @@ pub struct App {
     /// 监听当前文件夹
     pub(crate) watch: Option<crate::viewer::watch::Watch>,
     pub(crate) watch_dir: Option<PathBuf>,
-    /// 刚由本程序保存的文件（文件夹监听不再重复载入）
+    /// 刚由本程序保存或改名的文件（文件夹监听不再重复载入）
     self_saved: Vec<(PathBuf, FileStamp, Instant)>,
     /// 编辑模式（None = 查看）
     pub(crate) editor: Option<Box<edit::Editor>>,
@@ -505,6 +511,7 @@ impl App {
             fullscreen: false,
             allow_close: false,
             paste_seq: 0,
+            paste_epoch: 0,
             titlebar_dark: None,
             title: String::new(),
             first_paint_logged: false,
@@ -630,8 +637,21 @@ impl App {
                         }
                     }
                 }
-                Notice::OpenPath(p) => self.open_path(p, ctx),
-                Notice::Pasted(d) => self.show_pasted(*d),
+                Notice::Paste(epoch, paste) => {
+                    if epoch != self.paste_epoch || self.modal_open() {
+                        continue;
+                    }
+                    match paste {
+                        Paste::File(path) => self.open_path(path, ctx),
+                        Paste::Image(image) => self.show_pasted(*image),
+                        Paste::Selection(image) => self.with_editor(|app, ed| {
+                            if !ed.busy() && ed.resize.is_none() && ed.save_options.is_none() {
+                                app.edit_paste_image(ed, image);
+                            }
+                        }),
+                        Paste::Failed(message) => self.show_toast(message.to_owned()),
+                    }
+                }
                 Notice::Remote(r) => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -644,7 +664,7 @@ impl App {
                     }
                 }
                 Notice::EditSaved(done) => self.with_editor(|app, ed| app.edit_saved(ed, *done)),
-                Notice::EditPaste(img) => self.with_editor(|app, ed| app.edit_paste_image(ed, img)),
+                Notice::EditCopied(result) => self.with_editor(|app, ed| app.edit_copied(ed, result)),
                 Notice::Saved(p, stamp) => {
                     self.thumbnails.invalidate(&p);
                     self.loader.forget(&p);

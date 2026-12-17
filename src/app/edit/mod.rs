@@ -118,6 +118,13 @@ pub(crate) struct Source {
     pub canvas_alpha: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyThen {
+    Stay,
+    Cut,
+    Exit,
+}
+
 pub(crate) struct Editor {
     pub doc: Doc,
     pub tex: texture::EditTextures,
@@ -135,6 +142,7 @@ pub(crate) struct Editor {
     pub cursor: Option<egui::Pos2>,
     /// 结果已经复制到剪贴板时的版本号（剪贴板来的图退出时不再询问）
     pub copied_rev: Option<u64>,
+    pub copying: Option<CopyThen>,
     pub saving: bool,
     /// 保存过（退出时不再恢复进入前的旋转）
     pub saved_once: bool,
@@ -175,6 +183,7 @@ impl Editor {
             src,
             cursor: None,
             copied_rev: None,
+            copying: None,
             saving: false,
             saved_once: false,
             overwrite_ok: false,
@@ -190,6 +199,10 @@ impl Editor {
             texts: Vec::new(),
             popup_was_open: false,
         }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.saving || self.copying.is_some()
     }
 
     /// 有没保存的修改（浮动的粘贴也算）

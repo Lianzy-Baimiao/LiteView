@@ -41,6 +41,7 @@ impl App {
 
     /// 显示 folder 的当前项；解码完成前继续显示旧图
     pub(crate) fn show_current(&mut self) {
+        self.paste_epoch += 1;
         self.reduced.reset();
         self.thumbnails.set_allowed(false);
         let Some(path) = self.folder.current().map(PathBuf::from) else {
@@ -234,6 +235,18 @@ impl App {
     }
 
     pub(crate) fn poll_loader(&mut self, ctx: &egui::Context) {
+        // 编辑期间保持文件夹游标与文档绑定。退出后再合并扫描结果，此时保存可能已重建原文件。
+        if self.editor.is_none() {
+            self.poll_folder(ctx);
+        }
+        self.loader.poll();
+        // 结果也可能是 request / preload 时收进缓存的，所以每帧直接看缓存
+        self.sync_current();
+        // 换回缩略图时界面放掉了原图，再让下一张预读开始（不然两张大图的像素会同时在内存里）
+        self.loader.wake();
+    }
+
+    fn poll_folder(&mut self, ctx: &egui::Context) {
         match self.folder.poll() {
             Polled::Nothing => {}
             Polled::Changed => {
@@ -247,11 +260,6 @@ impl App {
                 self.show_current();
             }
         }
-        self.loader.poll();
-        // 结果也可能是 request / preload 时收进缓存的，所以每帧直接看缓存
-        self.sync_current();
-        // 换回缩略图时界面放掉了原图，再让下一张预读开始（不然两张大图的像素会同时在内存里）
-        self.loader.wake();
     }
 
     /// 手动重新读取文件列表和资源管理器顺序。正在扫描时复用本轮结果。
@@ -268,11 +276,20 @@ impl App {
         }
     }
 
-    /// 只忽略刚写入且版本仍匹配的那一批通知。其它事件照常使缓存失效。
-    fn own_save(&mut self, path: &Path) -> bool {
-        let Some(i) = self.self_saved.iter().position(|(p, _, _)| same_path(p, path)) else { return false };
-        let (_, stamp, at) = self.self_saved.swap_remove(i);
-        at.elapsed() < SAVE_NOTICE_WINDOW && FileStamp::read(path) == Some(stamp)
+    /// Windows 只改大小写时，旧名和新名可能一起送达。只过滤同一批、版本仍匹配的通知。
+    fn filter_own_changes(&mut self, paths: &mut Vec<PathBuf>) {
+        self.self_saved.retain(|(path, stamp, at)| {
+            if at.elapsed() >= SAVE_NOTICE_WINDOW {
+                return false;
+            }
+            if !paths.iter().any(|p| same_path(p, path)) {
+                return true;
+            }
+            if FileStamp::read(path) == Some(*stamp) {
+                paths.retain(|p| !same_path(p, path));
+            }
+            false
+        });
     }
 
     /// 监听当前文件夹：列表变化时重新扫描；图片被外部修改后丢掉缓存，当前图重新载入
@@ -284,7 +301,7 @@ impl App {
             self.watch_dir = dir;
         }
         let Some(mut changes) = self.watch.as_mut().and_then(|w| w.poll(ctx)) else { return };
-        changes.paths.retain(|p| !self.own_save(p));
+        self.filter_own_changes(&mut changes.paths);
         for p in &changes.paths {
             self.thumbnails.invalidate(p);
             self.loader.forget(p);
@@ -308,6 +325,9 @@ impl App {
         self.thumbnails.invalidate(&path);
         c.loaded = None;
         c.preview = None;
+        if let Some(ed) = &mut self.editor {
+            ed.doc.viewer_replaced();
+        }
         c.since = Instant::now();
         self.full_requested = false;
         self.settle_since = None;
@@ -318,6 +338,7 @@ impl App {
     /// 开始显示另一张图：复位旋转、播放。「锁定缩放」时保持缩放比例（同样尺寸的图连位置也保持，方便对比；
     /// 尺寸不同时放在中间）；正「适应窗口」着的照样适应新图
     fn begin_show(&mut self, shown: Shown) {
+        self.info = None;
         self.view.xf = Default::default();
         self.play = None;
         let before = self.shown.replace(shown);
@@ -404,6 +425,7 @@ impl App {
         if self.needs_rotation_prompt() {
             self.view.xf = Default::default();
         }
+        self.paste_epoch += 1;
         self.paste_seq += 1;
         self.folder = Folder::empty();
         self.loader.release();
@@ -490,14 +512,22 @@ mod tests {
         let path = std::env::temp_dir().join(format!("liteview-saved-{}.jpg", std::process::id()));
         std::fs::write(&path, b"first").unwrap();
         app.remember_save(&path, super::FileStamp::read(&path));
-        assert!(app.own_save(&path));
-        assert!(!app.own_save(&path));
+        let mut paths = vec![path.clone(), "other.jpg".into()];
+        #[cfg(windows)]
+        paths.push(path.with_extension("JPG"));
+        app.filter_own_changes(&mut paths);
+        assert_eq!(paths, vec![std::path::PathBuf::from("other.jpg")]);
+        let mut paths = vec![path.clone()];
+        app.filter_own_changes(&mut paths);
+        assert_eq!(paths, std::slice::from_ref(&path));
         app.remember_save(&path, super::FileStamp::read(&path));
         std::fs::write(&path, b"external change").unwrap();
-        assert!(!app.own_save(&path));
+        app.filter_own_changes(&mut paths);
+        assert_eq!(paths, std::slice::from_ref(&path));
         app.remember_save(&path, super::FileStamp::read(&path));
         std::fs::remove_file(&path).unwrap();
-        assert!(!app.own_save(&path));
+        app.filter_own_changes(&mut paths);
+        assert_eq!(paths, std::slice::from_ref(&path));
     }
 
     #[test]

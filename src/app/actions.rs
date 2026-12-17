@@ -2,11 +2,18 @@
 
 use std::sync::Arc;
 
-use super::{App, Dialog, Notice, PendingAction};
+use super::{App, Dialog, Notice, Paste, PendingAction};
 use crate::i18n::{fill, tr};
 use crate::save::{self, Format};
 use crate::settings::FitMode;
 use crate::viewer::view::{View, WHEEL_STEP, snap};
+
+pub(super) fn copy_message(result: Result<(), String>) -> String {
+    match result {
+        Ok(()) => tr().copied.to_owned(),
+        Err(e) => fill(tr().failed, &[&e]),
+    }
+}
 
 fn saved(path: std::path::PathBuf) -> Notice {
     let stamp = super::FileStamp::read(&path);
@@ -14,42 +21,38 @@ fn saved(path: std::path::PathBuf) -> Notice {
 }
 
 /// 浮动选区只用原尺寸首帧，显示时自行处理显卡尺寸限制。
-fn paste_pixels(path: &std::path::Path, mut opts: crate::decode::Options) -> Option<Notice> {
+fn paste_pixels(path: &std::path::Path, mut opts: crate::decode::Options) -> Option<Paste> {
     opts.pyramid = false;
     opts.anim_cache = 0;
     let decoded = crate::decode::decode_file(path, &opts).ok()?;
-    Some(Notice::EditPaste(decoded.first_image().clone()))
+    Some(Paste::Selection(decoded.first_image().clone()))
 }
 
 impl App {
-    /// 复制一张图到剪贴板（后台），完成后轻提示
-    pub(crate) fn copy_rgba(&self, img: Arc<image::RgbaImage>) {
-        self.spawn(move || {
-            Some(Notice::Toast(match crate::clipboard::set_image(img) {
-                Ok(()) => tr().copied.to_owned(),
-                Err(e) => fill(tr().failed, &[&e]),
-            }))
-        });
+    fn spawn_paste(&mut self, read: impl FnOnce() -> Paste + Send + 'static) {
+        self.paste_epoch += 1;
+        let epoch = self.paste_epoch;
+        self.spawn(move || Some(Notice::Paste(epoch, read())));
     }
 
     /// 编辑时 Ctrl+V：剪贴板里的图片 / 复制的图片文件 → 浮动选区
     pub(crate) fn edit_paste(&mut self) {
         let opts = super::decode_options(&self.settings);
-        self.spawn(move || {
-            let notice = match crate::clipboard::get() {
-                crate::clipboard::Content::Image(img) => Some(Notice::EditPaste(Arc::new(img))),
+        self.spawn_paste(move || {
+            let paste = match crate::clipboard::get() {
+                crate::clipboard::Content::Image(img) => Some(Paste::Selection(Arc::new(img))),
                 crate::clipboard::Content::Files(files) => files.iter().find_map(|p| paste_pixels(p, opts)),
                 crate::clipboard::Content::Path(p) => paste_pixels(&p, opts),
                 crate::clipboard::Content::Nothing => None,
             };
-            Some(notice.unwrap_or_else(|| Notice::Toast(tr().nothing_to_paste.to_owned())))
+            paste.unwrap_or_else(|| Paste::Failed(tr().nothing_to_paste))
         });
     }
 
     /// 编辑时拖进来的图片文件 → 浮动选区
     pub(crate) fn paste_file(&mut self, p: std::path::PathBuf) {
         let opts = super::decode_options(&self.settings);
-        self.spawn(move || Some(paste_pixels(&p, opts).unwrap_or_else(|| Notice::Toast(tr().cannot_open.to_owned()))));
+        self.spawn_paste(move || paste_pixels(&p, opts).unwrap_or_else(|| Paste::Failed(tr().cannot_open)));
     }
 
     pub(crate) fn spawn(&self, f: impl FnOnce() -> Option<Notice> + Send + 'static) {
@@ -137,22 +140,12 @@ impl App {
     pub(crate) fn copy_animation_file(&self) {
         let Some(cur) = self.cur.as_ref().filter(|c| !c.clipboard) else { return };
         let path = cur.path.clone();
-        self.spawn(move || {
-            Some(Notice::Toast(match crate::clipboard::set_file(path) {
-                Ok(()) => tr().copied.to_owned(),
-                Err(e) => fill(tr().failed, &[&e]),
-            }))
-        });
+        self.spawn(move || Some(Notice::Toast(copy_message(crate::clipboard::set_file(path)))));
     }
 
     pub(crate) fn copy_frame(&self) {
         let Some((decoded, index, xf)) = self.displayed_image() else { return };
-        self.spawn_with_pixels(decoded, index, xf, move |img| {
-            Some(Notice::Toast(match crate::clipboard::set_image(img) {
-                Ok(()) => tr().copied.to_owned(),
-                Err(e) => fill(tr().failed, &[&e]),
-            }))
-        });
+        self.spawn_with_pixels(decoded, index, xf, |img| Some(Notice::Toast(copy_message(crate::clipboard::set_image(img)))));
     }
 
     pub(crate) fn copy_path(&mut self, ctx: &egui::Context) {
@@ -164,16 +157,14 @@ impl App {
 
     /// Ctrl+V：文件（资源管理器里复制的）→ 图片 → 文字里的路径
     pub(crate) fn paste(&mut self) {
-        self.spawn(|| {
-            Some(match crate::clipboard::get() {
-                crate::clipboard::Content::Files(files) => match files.into_iter().find(|p| p.is_file()) {
-                    Some(p) => Notice::OpenPath(p),
-                    None => Notice::Toast(tr().nothing_to_paste.to_owned()),
-                },
-                crate::clipboard::Content::Image(img) => Notice::Pasted(Box::new(crate::decode::from_rgba(img, "PNG"))),
-                crate::clipboard::Content::Path(p) => Notice::OpenPath(p),
-                crate::clipboard::Content::Nothing => Notice::Toast(tr().nothing_to_paste.to_owned()),
-            })
+        self.spawn_paste(|| match crate::clipboard::get() {
+            crate::clipboard::Content::Files(files) => match files.into_iter().find(|p| p.is_file()) {
+                Some(p) => Paste::File(p),
+                None => Paste::Failed(tr().nothing_to_paste),
+            },
+            crate::clipboard::Content::Image(img) => Paste::Image(Box::new(crate::decode::from_rgba(img, "PNG"))),
+            crate::clipboard::Content::Path(p) => Paste::File(p),
+            crate::clipboard::Content::Nothing => Paste::Failed(tr().nothing_to_paste),
         });
     }
 
@@ -343,6 +334,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn late_paste_cannot_replace_another_document_or_edit_session() {
+        use crate::app::edit::Tool;
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let image = |w| crate::decode::from_rgba(image::RgbaImage::new(w, 10), "PNG");
+        app.show_pasted(image(12));
+        let viewer = app.paste_epoch;
+        app.enter_edit(Tool::Select);
+        app.tx.send(Notice::Paste(viewer, Paste::Image(Box::new(image(28))))).unwrap();
+        app.poll_notices(&ctx);
+        assert_eq!(app.decoded().unwrap().info.width, 12);
+
+        let selection = || Paste::Selection(Arc::new(image::RgbaImage::new(3, 3)));
+        let first = app.paste_epoch;
+        app.with_editor(|app, ed| app.edit_request_exit(ed, None));
+        app.enter_edit(Tool::Select);
+        app.tx.send(Notice::Paste(first, selection())).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.editor.as_ref().unwrap().floating.is_none());
+        app.dialog = Some(Dialog::ExitEdit { after: None });
+        app.tx.send(Notice::Paste(app.paste_epoch, selection())).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.editor.as_ref().unwrap().floating.is_none());
+        app.dialog = None;
+        app.tx.send(Notice::Paste(app.paste_epoch, selection())).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.editor.as_ref().unwrap().floating.is_some());
+    }
+
+    #[test]
     fn pasted_files_use_the_first_frame_without_detaching_the_canvas_on_cancel() {
         let ctx = egui::Context::default();
         let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
@@ -354,7 +376,7 @@ mod tests {
         for name in ["poster.png", "animation.png", "animation.webp", "animation.jxl"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
             let expected = crate::decode::decode_file(&path, &Default::default()).unwrap();
-            let Some(Notice::EditPaste(image)) = paste_pixels(&path, Default::default()) else { panic!("{name}") };
+            let Some(Paste::Selection(image)) = paste_pixels(&path, Default::default()) else { panic!("{name}") };
             assert_eq!(&image, expected.first_image(), "{name}");
             app.edit_paste_image(&mut ed, image.clone());
             assert!(Arc::ptr_eq(&ed.floating.as_ref().unwrap().image, &image));
@@ -455,7 +477,7 @@ mod tests {
 
         app.paste();
         let notice = app.rx.recv_timeout(std::time::Duration::from_secs(5)).expect("paste finished");
-        assert!(matches!(notice, Notice::OpenPath(ref p) if p.canonicalize().unwrap() == path.canonicalize().unwrap()));
+        assert!(matches!(notice, Notice::Paste(_, Paste::File(ref p)) if p.canonicalize().unwrap() == path.canonicalize().unwrap()));
 
         // A missing source reports failure instead of silently copying one frame.
         std::fs::remove_file(&path).unwrap();

@@ -5,7 +5,7 @@
 //! 总内存（默认 512 MB）或步数超出上限时丢弃最早的步骤。历史只在内存里，不写磁盘。
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use image::RgbaImage;
 
@@ -138,6 +138,8 @@ fn swap_tiles(img: &mut RgbaImage, tiles: &mut HashMap<(u32, u32), Vec<u8>>) -> 
 enum Change {
     Tiles(HashMap<(u32, u32), Vec<u8>>),
     Whole(Arc<RgbaImage>),
+    /// 共用选区原画布。预算紧张时可改存有变化的图块，不挤掉本来能保留的步骤。
+    Selection { image: Arc<RgbaImage>, changed: Vec<(u32, u32)>, tile_bytes: usize },
 }
 
 struct Step {
@@ -154,6 +156,25 @@ impl Step {
         match &self.change {
             Change::Tiles(t) => t.values().map(Vec::len).sum(),
             Change::Whole(img) => img.len(),
+            Change::Selection { tile_bytes, .. } => *tile_bytes,
+        }
+    }
+
+    /// 查看器仍持有原图时，另存图块反而多占一份。独占画布且余量不够时才提取图块。
+    fn fit_selection(&mut self, spare: &mut usize, viewer: &Weak<RgbaImage>) {
+        let Change::Selection { image, changed, tile_bytes } = &self.change else { return };
+        if viewer.as_ptr() == Arc::as_ptr(image) && Arc::strong_count(image) > 1 {
+            return;
+        }
+        let extra = image.len() - tile_bytes;
+        if extra <= *spare {
+            *spare -= extra;
+        } else {
+            let (w, h) = image.dimensions();
+            let tiles = changed.iter().map(|&(x, y)| {
+                ((x, y), read_tile(image, tile_rect(x, y, w, h)))
+            }).collect();
+            self.change = Change::Tiles(tiles);
         }
     }
 }
@@ -161,6 +182,8 @@ impl Step {
 /// 正在编辑的图
 pub struct Doc {
     pub image: Arc<RgbaImage>,
+    /// 只有查看器长期持有的原图可以免计整张画布。浮动选区和后台任务也会临时持有像素。
+    viewer: Weak<RgbaImage>,
     undo: VecDeque<Step>,
     redo: VecDeque<Step>,
     bytes: usize,
@@ -181,8 +204,10 @@ pub struct Doc {
 
 impl Doc {
     pub fn new(image: impl Into<Arc<RgbaImage>>, max_steps: usize, max_bytes: usize) -> Self {
+        let image = image.into();
         Self {
-            image: image.into(),
+            viewer: Arc::downgrade(&image),
+            image,
             undo: VecDeque::new(),
             redo: VecDeque::new(),
             bytes: 0,
@@ -242,10 +267,22 @@ impl Doc {
     /// 选区移动或删除后，直接用拿起时的原画布作为撤销步骤。
     pub(crate) fn commit_canvas(&mut self, original: Arc<RgbaImage>) {
         debug_assert_eq!(self.image.dimensions(), original.dimensions());
-        if self.image == original {
+        let (w, h) = original.dimensions();
+        let changed: Vec<_> = self.full().tiles().filter(|&(tx, ty)| {
+            let r = tile_rect(tx, ty, w, h);
+            (r.y0..r.y1).any(|y| {
+                let start = (y as usize * w as usize + r.x0 as usize) * 4;
+                let end = start + r.width() as usize * 4;
+                original.as_raw()[start..end] != self.image.as_raw()[start..end]
+            })
+        }).collect();
+        if changed.is_empty() {
             self.image = original;
-        } else {
+        } else if changed.len() == self.full().tiles().count() {
             self.push(Change::Whole(original), false);
+        } else {
+            let tile_bytes = changed.iter().map(|&(x, y)| tile_rect(x, y, w, h).area() as usize * 4).sum();
+            self.push(Change::Selection { image: original, changed, tile_bytes }, false);
         }
     }
 
@@ -282,6 +319,20 @@ impl Doc {
             };
             self.bytes -= step.bytes();
         }
+        self.fit_selections();
+    }
+
+    /// 保存或外部重载换下原图时，旧缓存中的引用也只算临时持有。
+    pub(crate) fn viewer_replaced(&mut self) {
+        self.viewer = Weak::new();
+        self.fit_selections();
+    }
+
+    fn fit_selections(&mut self) {
+        let mut spare = self.max_bytes.saturating_sub(self.bytes);
+        for step in self.undo.iter_mut().chain(&mut self.redo) {
+            step.fit_selection(&mut spare, &self.viewer);
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -316,10 +367,12 @@ impl Doc {
                 let d = swap_tiles(Arc::make_mut(&mut self.image), tiles);
                 self.mark(d);
             }
-            Change::Whole(img) => {
+            Change::Whole(img) | Change::Selection { image: img, .. } => {
                 let resized = img.dimensions() != self.image.dimensions();
                 // 裁剪、调整大小等步骤交换后，历史持有的是另一张不同大小的图。
-                self.bytes = self.bytes - img.len() + self.image.len();
+                if resized {
+                    self.bytes = self.bytes - img.len() + self.image.len();
+                }
                 std::mem::swap(&mut self.image, img);
                 self.resized |= resized;
                 self.dirty = self.full();
@@ -341,7 +394,7 @@ impl Doc {
         self.redact_base || self.undo.iter().any(|s| s.redact)
     }
 
-    /// 撤销历史占用的内存（字节）
+    /// 按改动图块和整图步骤计入撤销预算的字节数。
     pub fn history_bytes(&self) -> usize {
         self.bytes
     }
@@ -401,6 +454,48 @@ mod tests {
         let mut saved = Saved::default();
         saved.touch(&doc.image, IRect::new(0, 0, 4, 4));
         assert!(!doc.commit(saved, false));
+    }
+
+    #[test]
+    fn selection_keeps_both_steps_on_undo_and_redo() {
+        let original = Arc::new(noise(1024, 256));
+        let tile = TILE as usize * TILE as usize * 4;
+        for limit in [3 * tile, 4 * tile, 5 * tile] {
+            let mut doc = Doc::new(original.clone(), 10, limit);
+            let left = IRect::new(0, 0, 512, 256);
+            crate::editor::ops::fill_rect(doc.image_mut(), left, [0; 4]);
+            doc.commit_canvas(original.clone());
+            assert_eq!(doc.history_bytes(), 2 * tile);
+            assert!(matches!(&doc.undo[0].change, Change::Selection { image, .. } if Arc::ptr_eq(image, &original)));
+            paint(&mut doc, IRect::new(900, 0, 901, 1), 0);
+            let final_image = doc.image.clone();
+            assert!(doc.undo() && doc.undo());
+            assert_eq!(doc.image, original);
+            doc.set_limits(10, 3 * tile);
+            assert_eq!(doc.history_bytes(), 3 * tile);
+            assert!(doc.redo() && doc.redo());
+            assert_eq!(doc.image, final_image);
+            assert!(doc.redacted());
+        }
+    }
+
+    #[test]
+    fn exclusive_selection_compacts_after_saving_and_counts_edge_tiles() {
+        let original = Arc::new(noise(513, 260));
+        let expected = (*original).clone();
+        let bytes = 257 * 260 * 4;
+        let mut doc = Doc::new(original.clone(), 10, bytes);
+        crate::editor::ops::fill_rect(doc.image_mut(), IRect::new(256, 0, 513, 260), [0; 4]);
+        doc.commit_canvas(original.clone());
+        assert_eq!(doc.history_bytes(), bytes);
+        assert!(matches!(doc.undo[0].change, Change::Selection { .. }));
+        doc.viewer_replaced();
+        assert_eq!(Arc::strong_count(&original), 1);
+        assert!(matches!(doc.undo[0].change, Change::Tiles(_)));
+        assert!(doc.undo());
+        assert_eq!(*doc.image, expected);
+        assert!(doc.redo());
+        assert_eq!(doc.image.get_pixel(512, 259).0, [0; 4]);
     }
 
     #[test]

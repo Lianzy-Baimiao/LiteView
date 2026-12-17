@@ -10,9 +10,21 @@ use super::{Error, Kind, thumbnail};
 const SIDE: u32 = 2048;
 const SOURCE: u64 = 128 << 20;
 
-pub fn supports(path: &Path, w: u32, h: u32) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    super::check_size(w, h).is_ok() && (ext == "png" || cfg!(windows) && matches!(ext.as_str(), "jpeg" | "jpg" | "jpe"))
+/// 直接检查解码线程已经读到的文件头，错误页无需再次读盘。
+fn preview_kind(data: &[u8]) -> Option<Kind> {
+    if data.len() as u64 > SOURCE {
+        return None;
+    }
+    match super::sniff::sniff(data, "") {
+        kind @ Kind::Raster(ImageFormat::Png) if !crate::save::is_apng(data) => Some(kind),
+        #[cfg(windows)]
+        kind @ Kind::Raster(ImageFormat::Jpeg) if crate::save::baseline_jpeg(data) => Some(kind),
+        _ => None,
+    }
+}
+
+pub(super) fn supports(data: &[u8], w: u32, h: u32) -> bool {
+    super::check_size(w, h).is_ok() && preview_kind(data).is_some()
 }
 
 pub fn read(path: &Path, cancelled: &AtomicBool) -> Result<RgbaImage, Error> {
@@ -20,10 +32,10 @@ pub fn read(path: &Path, cancelled: &AtomicBool) -> Result<RgbaImage, Error> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(Error::Unsupported);
     }
-    match super::sniff::sniff(&data, "") {
-        Kind::Raster(ImageFormat::Png) => png_preview(&data, cancelled, SIDE),
+    match preview_kind(&data) {
+        Some(Kind::Raster(ImageFormat::Png)) => png_preview(&data, cancelled, SIDE),
         #[cfg(windows)]
-        kind @ Kind::Raster(ImageFormat::Jpeg) if crate::save::baseline_jpeg(&data) => {
+        Some(kind @ Kind::Raster(ImageFormat::Jpeg)) => {
             let opts = super::Options::default();
             let image = super::wic::thumbnail(&data, kind, [SIDE; 2], &opts)?;
             let orientation = crate::save::jpeg_orientation(&data).and_then(Orientation::from_exif).unwrap_or(Orientation::NoTransforms);
@@ -115,9 +127,11 @@ mod tests {
         assert!(png_preview(&data[..data.len() / 2], &cancelled, 3).is_err());
         cancelled.store(true, Ordering::Relaxed);
         assert!(png_preview(&data, &cancelled, 3).is_err());
-        assert!(!supports(Path::new("a.png"), 65536, 10));
-        assert!(!supports(Path::new("a.png"), 50000, 50000));
-        assert!(supports(Path::new("a.PNG"), 24192, 32256));
+        assert!(!supports(&data, 65536, 10));
+        assert!(!supports(&data, 50000, 50000));
+        assert!(supports(&data, 24192, 32256));
+        assert!(!supports(include_bytes!("../../tests/fixtures/animation.png"), 24192, 32256));
+        assert!(!supports(b"BM", 24192, 32256));
     }
 
     #[test]
@@ -149,14 +163,14 @@ mod tests {
         let mut bytes = Cursor::new(Vec::new());
         image::RgbImage::new(16, 16).write_to(&mut bytes, ImageFormat::Jpeg).unwrap();
         let mut data = bytes.into_inner();
-        assert!(crate::save::baseline_jpeg(&data));
+        assert!(supports(&data, 24192, 32256));
         let frame = data.windows(2).position(|m| m == [0xff, 0xc0]).unwrap();
         data[frame + 1] = 0xc2;
-        assert!(!crate::save::baseline_jpeg(&data));
+        assert!(!supports(&data, 24192, 32256));
         data[frame + 1] = 0xc0;
         let scan = data.windows(2).position(|m| m == [0xff, 0xda]).unwrap();
         data[scan + 4] = 1;
-        assert!(!crate::save::baseline_jpeg(&data));
+        assert!(!supports(&data, 24192, 32256));
         assert!(!crate::save::baseline_jpeg(&data[..scan]));
     }
 }

@@ -590,18 +590,28 @@ fn linear_to_srgb(v: f32) -> f32 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
 }
 
+/// 只生成不小于目标的缩小层，与显示时选择的源一致。
+fn next_level(src: &RgbaImage, translucent: bool, tw: u32, th: u32) -> Option<Arc<RgbaImage>> {
+    let (w, h) = src.dimensions();
+    (w.max(h) > 512 && w.div_ceil(2) >= tw && h.div_ceil(2) >= th).then(|| Arc::new(halve_pixels(src, translucent)))
+}
+
 /// 逐级缩小一半，直到长边 ≤ 512
 pub fn pyramid(img: &RgbaImage, translucent: bool) -> Vec<Arc<RgbaImage>> {
     let mut out: Vec<Arc<RgbaImage>> = Vec::new();
-    loop {
-        let src: &RgbaImage = out.last().map_or(img, |l| l);
-        if src.width().max(src.height()) <= 512 {
-            break;
-        }
-        let half = Arc::new(halve_pixels(src, translucent));
+    while let Some(half) = next_level(out.last().map_or(img, |l| l), translucent, 1, 1) {
         out.push(half);
     }
     out
+}
+
+/// 窗口预览只需最后一级，每次缩小后即可放掉上一层。
+pub(crate) fn preview_source(mut image: Arc<RgbaImage>, translucent: bool, tw: u32, th: u32, cancelled: &AtomicBool) -> Option<Arc<RgbaImage>> {
+    while !cancelled.load(Ordering::Relaxed) {
+        let Some(half) = next_level(&image, translucent, tw, th) else { return Some(image) };
+        image = half;
+    }
+    None
 }
 
 /// 2×2 平均缩小一半（按不透明度加权，透明像素的颜色不会渗进来）；奇数边重复最后一行 / 列

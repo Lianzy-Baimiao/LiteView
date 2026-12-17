@@ -60,7 +60,7 @@ fn record_saved(ed: &mut Editor, decoded: &Decoded, rev: u64) {
 impl App {
     /// Ctrl+S /「完成」：覆盖原图
     pub(crate) fn edit_save(&mut self, ed: &mut Editor, then: SaveThen) {
-        if ed.saving {
+        if ed.busy() {
             return;
         }
         self.apply_crop(ed);
@@ -88,7 +88,7 @@ impl App {
 
     /// 另存为：系统保存对话框，之后按格式问质量、元数据
     pub(crate) fn edit_save_as(&mut self, ed: &mut Editor, then: SaveThen) {
-        if ed.saving {
+        if ed.busy() {
             return;
         }
         self.apply_crop(ed);
@@ -157,7 +157,7 @@ impl App {
         };
         record_saved(ed, &d, done.rev);
         self.remember_save(&done.dest, stamp);
-        self.loader.insert(&done.dest, Ok(d.clone()));
+        self.loader.insert_saved(&done.dest, Ok(d.clone()), stamp);
         if ed.src.clipboard || done.dest != ed.src.path {
             ed.src.path = done.dest.clone();
             ed.src.clipboard = false;
@@ -170,10 +170,13 @@ impl App {
             c.path = done.dest;
             c.clipboard = false;
             c.loaded = Some(Ok(d));
+            c.preview = None;
         }
         self.show_toast(tr().saved);
         if done.then == SaveThen::Exit {
             ed.leave = true;
+        } else {
+            ed.doc.viewer_replaced();
         }
     }
 }

@@ -149,7 +149,7 @@ pub fn jxl(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
         frames.push(Frame { image, delay });
     }
     let first = frames.first().ok_or(Error::Corrupt("no frames".into()))?.image.clone();
-    let has_alpha = super::has_translucent_pixels(&first);
+    let has_alpha = img.pixel_format().has_alpha();
     let mut info = info("JPEG XL", first.width(), first.height(), has_alpha);
     info.bits = img.image_header().metadata.bit_depth.bits_per_sample() as u16;
     let content = if delays.len() == 1 {
@@ -174,6 +174,7 @@ pub fn raw_preview(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
             break;
         }
         if let Some((w, h)) = jpeg_size(&data[at..])
+            && w >= 160 && h >= 120
             && best.is_none_or(|(_, area)| u64::from(w) * u64::from(h) > area)
         {
             best = Some((at, u64::from(w) * u64::from(h)));
@@ -206,7 +207,7 @@ pub(super) fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
         if matches!(m, 0xC0..=0xC2) {
             let h = u16::from_be_bytes([d[i + 5], d[i + 6]]);
             let w = u16::from_be_bytes([d[i + 7], d[i + 8]]);
-            return (w >= 160 && h >= 120).then_some((u32::from(w), u32::from(h)));
+            return (w > 0 && h > 0).then_some((u32::from(w), u32::from(h)));
         }
         if matches!(m, 0xC3 | 0xDA | 0xD9) || len < 2 {
             return None;

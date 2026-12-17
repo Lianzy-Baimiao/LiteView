@@ -10,7 +10,7 @@ use image::RgbaImage;
 use crate::editor::IRect;
 use crate::editor::history::Doc;
 use crate::editor::resample::{self, Axis, Filter};
-use crate::viewer::texture::{Tile, exact_area, exact_size, exact_visible, normalized_area, paint_tiles_rotated, sync_visible_tiles, update_tiles, upload, use_visible_tiles, visible_pixels};
+use crate::viewer::texture::{Tile, exact_area, exact_covers, exact_size, exact_visible, normalized_area, paint_tiles_rotated, sync_visible_tiles, update_tiles, upload, use_visible_tiles, visible_pixels};
 use crate::viewer::view::Transform;
 
 /// 缩小显示的图：zoom 下准确尺寸
@@ -108,7 +108,7 @@ impl EditTextures {
         let requested = if zoom < 0.999 { exact_area(visible, size, max) } else { None };
         self.poll(ctx, img, size, visible, requested.is_some());
         if let Some(area) = requested {
-            let ready = self.exact.as_ref().is_some_and(|e| e.size == size && e.area.intersect(&visible) == visible);
+            let ready = self.exact.as_ref().is_some_and(|e| exact_covers(e.size, e.area, size, visible));
             if !ready && self.job.is_none() {
                 if self.exact.is_none() && area == IRect::full(tw, th) {
                     // 刚进入编辑或尺寸刚变时立即显示完整小图。
@@ -172,7 +172,7 @@ impl EditTextures {
         };
         let (dims, area, dirty) = (j.size, j.area, j.dirty);
         self.job = None;
-        if !requested || dims != size || area.intersect(&visible) != visible {
+        if !requested || !exact_covers(dims, area, size, visible) {
             return;
         }
         let tex = ctx.load_texture("edit-exact", ci, TextureOptions::LINEAR);

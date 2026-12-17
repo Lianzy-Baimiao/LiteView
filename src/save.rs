@@ -490,7 +490,7 @@ fn keep_png_chunk(kind: [u8; 4], body: &[u8], has_icc: bool) -> bool {
 }
 
 /// 是 APNG（acTL 在第一个 IDAT 前面）
-fn is_apng(data: &[u8]) -> bool {
+pub(crate) fn is_apng(data: &[u8]) -> bool {
     png_chunks(data).take_while(|(_, _, kind)| kind != b"IDAT").any(|(_, _, kind)| &kind == b"acTL")
 }
 

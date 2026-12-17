@@ -96,6 +96,11 @@ pub(crate) fn exact_visible(rect: Rect, clip: Rect, xf: Transform, [w, h]: [u32;
     }
 }
 
+/// 缓存与后台返回的纹理都要匹配整图缩放尺寸，并覆盖当前视口。
+pub(crate) fn exact_covers(dims: [u32; 2], area: IRect, size: [u32; 2], visible: IRect) -> bool {
+    dims == size && area.intersect(&visible) == visible
+}
+
 /// 四周多算一圈，轻微平移时可以复用。
 pub(crate) fn exact_area(visible: IRect, [w, h]: [u32; 2], max: u32) -> Option<IRect> {
     if visible.is_empty() {
@@ -158,11 +163,10 @@ impl StillTextures {
         if visible.is_empty() {
             return false;
         }
-        let covers = |dims, area: IRect| dims == size && area.intersect(&visible) == visible;
         if let Some(job) = &self.pending {
             match job.rx.try_recv() {
                 Ok(img) => {
-                    if covers(job.size, job.area) {
+                    if exact_covers(job.size, job.area, size, visible) {
                         let tex = ctx.load_texture(format!("{}-exact", self.name), img, TextureOptions::NEAREST);
                         self.exact = Some(Exact { zoom, tex, size, area: job.area });
                     }
@@ -172,7 +176,7 @@ impl StillTextures {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let ready = self.exact.as_ref().filter(|e| covers(e.size, e.area));
+        let ready = self.exact.as_ref().filter(|e| exact_covers(e.size, e.area, size, visible));
         if ready.is_none() && settled && self.pending.is_none() && !self.levels.is_empty() {
             let Some(area) = exact_area(visible, size, max) else { return false };
             let sizes: Vec<_> = self.levels.iter().map(|l| l.image.dimensions()).collect();

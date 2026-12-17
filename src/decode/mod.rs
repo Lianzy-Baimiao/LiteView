@@ -23,11 +23,12 @@ use std::path::Path;
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use image::{ImageFormat, RgbaImage};
 
 pub use raster::halve;
+pub(crate) use raster::preview_source;
 pub use sniff::Kind;
 
 /// 单边最大像素
@@ -166,6 +167,13 @@ pub struct Decoded {
 }
 
 impl Decoded {
+    pub(crate) fn with_levels(mut self, opts: &Options) -> Self {
+        if opts.pyramid && let Content::Still { image, levels } = &mut self.content {
+            *levels = raster::pyramid(image, self.info.translucent);
+        }
+        self
+    }
+
     /// 占用内存（字节），给缓存算账
     pub fn bytes(&self) -> usize {
         match &self.content {
@@ -261,25 +269,54 @@ pub fn from_rgba(img: impl Into<Arc<RgbaImage>>, format: &'static str) -> Decode
     }
 }
 
-pub fn decode_file(path: &Path, opts: &Options) -> Result<Decoded, Error> {
-    decode_file_while_active(path, opts, &AtomicBool::new(false), false, None).expect("always active")
+/// 解码时从已打开的文件取版本，供改名和保存时核对磁盘上的文件。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    len: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
 }
 
-/// 读文件、像素解码、生成缩小层之间可以取消。取消的任务不作为文件错误缓存。
-pub(crate) fn decode_file_while_active(
+impl FileStamp {
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        Self::from_metadata(&path.metadata().ok()?)
+    }
+
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        Some(Self { len: meta.len(), modified: meta.modified().ok()?, created: meta.created().ok() })
+    }
+}
+
+pub fn decode_file(path: &Path, opts: &Options) -> Result<Decoded, Error> {
+    read_pixels(path, opts, &AtomicBool::new(false), false, None)
+        .expect("always active")
+        .map(|(d, _)| d.with_levels(opts))
+        .map_err(|e| e.error)
+}
+
+#[derive(Debug)]
+pub(crate) struct FileError {
+    pub error: Error,
+    pub can_preview: bool,
+}
+
+/// 读取文件并解码，不分配缩小层。取消或预算跳过的任务不作为错误缓存。
+/// 窗口预览可以逐级缩小并释放上一层，和完整解码共用相同的预算检查。
+pub(crate) fn read_pixels(
     path: &Path, opts: &Options, cancelled: &AtomicBool, interrupt_jpeg: bool, original_budget: Option<usize>,
-) -> Option<Result<Decoded, Error>> {
+) -> Option<Result<(Decoded, Option<FileStamp>), FileError>> {
     if original_budget == Some(0) {
         return None;
     }
     let read = || {
         let file = std::fs::File::open(path).map_err(io_error)?;
-        let size = file.metadata().map_err(io_error)?.len();
-        read_image_source(file, size, opts.max_source)
+        let meta = file.metadata().map_err(io_error)?;
+        let data = read_image_source(file, meta.len(), opts.max_source)?;
+        Ok((data, FileStamp::from_metadata(&meta)))
     };
-    let data = match read() {
+    let (data, stamp) = match read() {
         Ok(data) => data,
-        Err(e) => return Some(Err(e)),
+        Err(error) => return Some(Err(FileError { error, can_preview: false })),
     };
     let active = || !cancelled.load(Ordering::Relaxed);
     if !active() {
@@ -295,8 +332,12 @@ pub(crate) fn decode_file_while_active(
     }
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let decoded = decode_pixels(&data, &ext, opts, interrupt_jpeg.then_some(cancelled));
+    if !active() {
+        return None;
+    }
+    let can_preview = matches!(decoded, Err(Error::TooLarge { width, height }) if reduced::supports(&data, width, height));
     drop(data);
-    active().then(|| finish(decoded?, opts))
+    Some(decoded.map(|d| (d, stamp)).map_err(|error| FileError { error, can_preview }))
 }
 
 fn read_image_source(mut file: impl Read, size: u64, limit: u64) -> Result<Vec<u8>, Error> {
@@ -327,7 +368,7 @@ fn read_image_source(mut file: impl Read, size: u64, limit: u64) -> Result<Vec<u
 }
 
 pub fn decode_bytes(data: &[u8], ext: &str, opts: &Options) -> Result<Decoded, Error> {
-    finish(decode_pixels(data, ext, opts, None)?, opts)
+    decode_pixels(data, ext, opts, None).map(|d| d.with_levels(opts))
 }
 
 fn decode_pixels(data: &[u8], ext: &str, opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Decoded, Error> {
@@ -338,6 +379,13 @@ fn decode_pixels(data: &[u8], ext: &str, opts: &Options, cancelled: Option<&Atom
     let mut d = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_kind(data, kind, opts, cancelled)))
         .unwrap_or_else(|_| Err(Error::Corrupt("decoder panicked".into())))?;
     d.info.file_size = data.len() as u64;
+    if opts.pyramid
+        && let Content::Still { image, .. } = &d.content
+        && still_bytes(image.width(), image.height(), true) > opts.max_alloc
+    {
+        return Err(Error::TooLarge { width: image.width(), height: image.height() });
+    }
+    d.info.translucent = d.info.has_alpha && d.first_frame().is_some_and(has_translucent_pixels);
     Ok(d)
 }
 
@@ -348,19 +396,6 @@ fn still_bytes(mut w: u32, mut h: u32, pyramid: bool) -> u64 {
         bytes += u64::from(w) * u64::from(h) * 4;
     }
     bytes
-}
-
-fn finish(mut d: Decoded, opts: &Options) -> Result<Decoded, Error> {
-    d.info.translucent = d.info.has_alpha && d.first_frame().is_some_and(has_translucent_pixels);
-    if opts.pyramid
-        && let Content::Still { image, levels } = &mut d.content
-    {
-        if still_bytes(image.width(), image.height(), true) > opts.max_alloc {
-            return Err(Error::TooLarge { width: image.width(), height: image.height() });
-        }
-        *levels = raster::pyramid(image, d.info.translucent);
-    }
-    Ok(d)
 }
 
 fn decode_kind(data: &[u8], kind: Kind, opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Decoded, Error> {

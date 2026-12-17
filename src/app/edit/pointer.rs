@@ -62,7 +62,7 @@ impl App {
         ed.cursor = hover.filter(|_| resp.hovered()).map(|p| self.screen_to_image(ed, p));
         let space = ctx.input(|i| i.key_down(egui::Key::Space)) && !ctx.egui_wants_keyboard_input();
         let shift = ctx.input(|i| i.modifiers.shift);
-        let blocked = ed.popup_was_open || ed.saving;
+        let blocked = ed.popup_was_open || ed.busy();
         let events: Vec<Event> = ctx.input(|i| i.events.clone());
         for e in events {
             match e {

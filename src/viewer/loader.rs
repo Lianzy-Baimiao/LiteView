@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-use crate::decode::{self, Content, Decoded, Error, Info, Options};
+use crate::decode::{self, Content, Decoded, Error, FileStamp, Info, Options};
 use crate::settings::FitMode;
 use crate::viewer::texture::{exact_fits, exact_size, exact_source, resample};
 use crate::viewer::view::View;
@@ -42,27 +42,31 @@ impl Preview {
     }
 }
 
-/// 打开时就按原图显示（不比窗口大、「原始大小」）、太大放不进一张纹理、动图：不做缩略图
-pub(crate) fn make_preview(d: &Decoded, target: &Target, ctx: &egui::Context) -> Option<Preview> {
+/// 打开时就按原图显示、太大放不进一张纹理、动图：不做缩略图。
+fn preview_size(d: &Decoded, target: &Target) -> Option<(f32, u32, u32)> {
+    let Content::Still { image, .. } = &d.content else { return None };
+    let (w, h) = image.dimensions();
+    if (w, h) != (d.info.width, d.info.height) {
+        return None;
+    }
+    let zoom = View::fit_zoom(target.fit, target.canvas, target.ppp, egui::vec2(w as f32, h as f32));
+    let (tw, th) = exact_size(w, h, zoom);
+    (zoom < 0.999 && exact_fits(tw, th, target.max_side)).then_some((zoom, tw, th))
+}
+
+fn upload_preview(info: Info, src: &image::RgbaImage, (zoom, w, h): (f32, u32, u32), ctx: &egui::Context) -> Preview {
+    let pixels = resample(src, w, h);
+    let tex = ctx.load_texture("preview", pixels, egui::TextureOptions::LINEAR);
+    Preview { info, zoom, size: [w, h], tex }
+}
+
+fn make_preview(d: &Decoded, target: &Target, ctx: &egui::Context) -> Option<Preview> {
+    let size @ (_, tw, th) = preview_size(d, target)?;
     let Content::Still { image, levels } = &d.content else { return None };
-    if image.dimensions() != (d.info.width, d.info.height) {
-        return None;
-    }
-    let zoom = View::fit_zoom(target.fit, target.canvas, target.ppp, egui::vec2(d.info.width as f32, d.info.height as f32));
-    if zoom >= 0.999 {
-        return None;
-    }
-    let (tw, th) = exact_size(d.info.width, d.info.height, zoom);
-    if !exact_fits(tw, th, target.max_side) {
-        return None;
-    }
     // 与显示时准确缩小用同一级源、同一个算法：比例对上时和换上原图后算出来的一样
     let all: Vec<&image::RgbaImage> = std::iter::once(&**image).chain(levels.iter().map(|l| &**l)).collect();
     let sizes: Vec<_> = all.iter().map(|l| l.dimensions()).collect();
-    let pixels = resample(all[exact_source(&sizes, tw, th)], tw, th);
-    // 线性插值：比例对上时像素对齐，与最近邻一样；对不上（期间缩放了）时拉伸得柔和些
-    let tex = ctx.load_texture("preview", pixels, egui::TextureOptions::LINEAR);
-    Some(Preview { info: d.info.clone(), zoom, size: [tw, th], tex })
+    Some(upload_preview(d.info.clone(), all[exact_source(&sizes, tw, th)], size, ctx))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,13 +85,15 @@ struct Job {
     /// Shrink 用的原图
     decoded: Option<Arc<Decoded>>,
     cancelled: AtomicBool,
+    /// 放大、复制或编辑时，正在解码的任务也可以升级为保留原图。
+    want_full: AtomicBool,
     /// 原始大小预读扣除当前图和优先级更高的邻图后，还可用的字节数。
     original_budget: Option<usize>,
 }
 
 impl Job {
     fn new(path: PathBuf, kind: Kind, decoded: Option<Arc<Decoded>>) -> Self {
-        Self { path, kind, decoded, cancelled: AtomicBool::new(false), original_budget: None }
+        Self { path, kind, decoded, cancelled: AtomicBool::new(false), want_full: AtomicBool::new(false), original_budget: None }
     }
 
     fn active(&self) -> bool {
@@ -106,9 +112,8 @@ struct Queue {
 
 impl Queue {
     /// 这一版文件已经在排队解码、或解码中（缩小不算）
-    fn decoding(&self, path: &Path) -> bool {
-        let same = |job: &Job| job.path == path && job.kind != Kind::Shrink && job.active();
-        self.jobs.iter().any(same) || self.busy.iter().any(|b| same(b))
+    fn decoding(&self, path: &Path) -> Option<&Job> {
+        self.jobs.iter().chain(self.busy.iter().map(Arc::as_ref)).find(|job| job.path == path && job.kind != Kind::Shrink && job.active())
     }
 
     fn cancel(&mut self, discard: impl Fn(&Job) -> bool) {
@@ -143,49 +148,63 @@ struct Shared {
 /// 解码线程交回的结果
 struct Done {
     job: Arc<Job>,
-    /// 完整解码（Shrink 没有）
+    output: Output,
+}
+
+#[derive(Default)]
+struct Output {
+    stamp: Option<FileStamp>,
+    /// 仅预览时在工作线程放掉原图，错误仍交给界面。
     full: Option<Loaded>,
+    /// 超出解码预算时，能否在错误页手动加载只读预览。
+    can_preview: bool,
     /// 缩略图是按哪个 Target 做的（None = 还不知道窗口大小，没做）
     evaluated: Option<Target>,
     preview: Option<Arc<Preview>>,
 }
 
-type Output = (Option<Loaded>, Option<Target>, Option<Arc<Preview>>);
-
 fn work(job: &Job, target: Option<Target>, ctx: Option<&egui::Context>, opts: &Options) -> Output {
-    let full = if job.decoded.is_none() && job.active() {
-        // 首图与窗口初始化并行，窗口建立后才启用 JPEG 流内取消。
-        let budget = job.original_budget.filter(|_| target.is_some_and(|t| t.fit == FitMode::Actual));
-        let Some(result) = decode::decode_file_while_active(&job.path, opts, &job.cancelled, target.is_some(), budget) else {
-            return (None, None, None);
-        };
-        Some(result.map(Arc::new))
-    } else {
-        None
-    };
+    let mut output = Output::default();
     if !job.active() {
-        return (None, None, None);
+        return output;
     }
-    complete(job, target, ctx, full)
+    if job.kind == Kind::Shrink {
+        output.shrink(job, target, ctx);
+        return output;
+    }
+    // 首图与窗口初始化并行，窗口建立后才启用 JPEG 流内取消。
+    let budget = job.original_budget.filter(|_| target.is_some_and(|t| t.fit == FitMode::Actual));
+    let (decoded, stamp) = match decode::read_pixels(&job.path, opts, &job.cancelled, target.is_some(), budget) {
+        Some(Ok(d)) => d,
+        Some(Err(failure)) => return Output { full: Some(Err(failure.error)), can_preview: failure.can_preview, ..Default::default() },
+        None => return output,
+    };
+    output.stamp = stamp;
+    if opts.pyramid && !job.want_full.load(Ordering::Relaxed)
+        && let (Some(t), Some(ctx)) = (target, ctx)
+        && let Some(size @ (_, w, h)) = preview_size(&decoded, &t)
+        && let Content::Still { image, .. } = decoded.content
+    {
+        if let Some(src) = decode::preview_source(image, decoded.info.translucent, w, h, &job.cancelled) {
+            output.preview = Some(Arc::new(upload_preview(decoded.info, &src, size, ctx)));
+            output.evaluated = Some(t);
+        }
+        return output;
+    }
+    output.full = Some(Ok(Arc::new(decoded.with_levels(opts))));
+    if job.active() {
+        output.shrink(job, target, ctx);
+    }
+    output
 }
 
-/// full：解码结果（Shrink 是 None，用任务里带的原图）。窗口大小或界面还不知道时不做缩略图，之后再缩小
-fn complete(job: &Job, target: Option<Target>, ctx: Option<&egui::Context>, full: Option<Loaded>) -> Output {
-    let shrink = |d: &Decoded| match (target, ctx) {
-        (Some(t), Some(ctx)) => (Some(t), make_preview(d, &t, ctx).map(Arc::new)),
-        _ => (None, None),
-    };
-    match (&job.decoded, full) {
-        // 刚离开的图：只做缩略图，原图由界面放掉
-        (Some(d), _) => {
-            let (evaluated, preview) = shrink(d);
-            (None, evaluated, preview)
-        }
-        (None, full) => {
-            let full = full.unwrap_or_else(|| Err(Error::Corrupt("no decode".into())));
-            // 同时做好缩略图：按窗口大小看时只用它，原图由缓存决定留不留
-            let (evaluated, preview) = full.as_ref().map_or((None, None), |d| shrink(d));
-            (Some(full), evaluated, preview)
+impl Output {
+    /// 只缩小的任务复用已有原图。窗口大小还不知道时留给后续任务。
+    fn shrink(&mut self, job: &Job, target: Option<Target>, ctx: Option<&egui::Context>) {
+        let decoded = job.decoded.as_ref().or_else(|| self.full.as_ref()?.as_ref().ok());
+        if let (Some(d), Some(t), Some(ctx)) = (decoded, target, ctx) {
+            self.evaluated = Some(t);
+            self.preview = make_preview(d, &t, ctx).map(Arc::new);
         }
     }
 }
@@ -208,13 +227,13 @@ fn worker(shared: &Shared, tx: &Sender<Done>) {
         let ctx = shared.ctx.lock().expect("lock").clone();
         let t = Instant::now();
         // 解码 / 缩小时 panic 只算这张图坏了；线程不能死，否则任务一直占着位置
-        let (full, evaluated, preview) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job, target, ctx.as_ref(), &opts))).unwrap_or_else(|_| match job.kind {
-            Kind::Shrink => (None, target, None),
-            _ => (Some(Err(Error::Corrupt("decoder panicked".into()))), None, None),
+        let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&job, target, ctx.as_ref(), &opts))).unwrap_or_else(|_| match job.kind {
+            Kind::Shrink => Output { evaluated: target, ..Default::default() },
+            _ => Output { full: Some(Err(Error::Corrupt("decoder panicked".into()))), ..Default::default() },
         });
         log::debug!("{:?} {} 用时 {:.1} ms", job.kind, job.path.display(), t.elapsed().as_secs_f64() * 1000.0);
         // 界面取走结果时才算完成（busy 里一直留着），所以同一张不会被重复解码
-        if tx.send(Done { job, full, evaluated, preview }).is_err() {
+        if tx.send(Done { job, output }).is_err() {
             return;
         }
         if let Some(ctx) = &ctx {
@@ -224,8 +243,12 @@ fn worker(shared: &Shared, tx: &Sender<Done>) {
 }
 #[derive(Default)]
 struct Entry {
+    stamp: Option<FileStamp>,
     /// 完整解码（或打不开的原因）
     full: Option<Loaded>,
+    can_preview: bool,
+    // 编辑或窗口缩放时，界面可能比缓存更晚放下原图。只记住预览来源，不延长像素的寿命。
+    preview_source: std::sync::Weak<Decoded>,
     preview: Option<Arc<Preview>>,
     /// 缩略图按哪个 Target 判断过（判断过但不适用时 preview 是 None）
     evaluated: Option<Target>,
@@ -300,12 +323,17 @@ impl Loader {
     /// 窗口大小 / 显示方式：之后预读的缩略图按它做
     pub fn set_target(&mut self, target: Target) {
         if self.target != Some(target) {
+            let fit_changed = self.target.map(|t| t.fit) != Some(target.fit);
             self.target = Some(target);
-            self.shared.queue.lock().expect("lock").target = Some(target);
+            let mut queue = self.shared.queue.lock().expect("lock");
+            queue.target = Some(target);
+            if fit_changed {
+                self.update_preload_budget(&mut queue);
+            }
         }
     }
 
-    /// 把解码线程送回来的结果收进缓存；返回收到了完整解码的图
+    /// 把解码线程送回来的结果收进缓存；返回收到新图或错误的路径
     fn drain(&mut self) -> Vec<PathBuf> {
         let mut done = Vec::new();
         let mut any = false;
@@ -318,28 +346,33 @@ impl Loader {
                 continue;
             }
             let path = &d.job.path;
-            if d.job.kind == Kind::Preload && d.full.is_none() {
-                // 预算不足跳过后，可能恰好已切到这张图。前台请求不受预读限制。
-                if self.current.as_ref() == Some(path) {
+            let output = d.output;
+            if d.job.kind != Kind::Shrink && output.full.is_none() {
+                // 预算跳过、或预览刚完成时窗口大小或原图需求发生了变化。
+                let stale = output.preview.is_none() || output.evaluated != self.target;
+                if self.current.as_ref() == Some(path) && (stale || self.pinned.as_ref() == Some(path)) {
                     self.decode_now(path);
                 }
-                continue;
+                if output.preview.is_none() {
+                    continue;
+                }
             }
-            let entry = match d.full {
-                Some(_) => self.cache.entry(path.clone()).or_default(),
-                // 缩小完成时图已经不要了
-                None => match self.cache.get_mut(path) {
-                    Some(e) => e,
-                    None => continue,
-                },
-            };
-            if d.evaluated.is_some() {
-                entry.evaluated = d.evaluated;
-                entry.preview = d.preview;
-            }
-            if let Some(full) = d.full {
-                entry.full = Some(full);
+            let entry = if d.job.kind == Kind::Shrink {
+                let Some(entry) = self.cache.get_mut(path) else { continue };
+                entry
+            } else {
                 done.push(path.clone());
+                let entry = self.cache.entry(path.clone()).or_default();
+                entry.stamp = output.stamp;
+                entry
+            };
+            if output.evaluated.is_some() {
+                entry.evaluated = output.evaluated;
+                entry.preview = output.preview;
+            }
+            if let Some(full) = output.full {
+                entry.can_preview = output.can_preview;
+                entry.full = Some(full);
             }
             self.dirty = true;
         }
@@ -391,10 +424,17 @@ impl Loader {
     fn decode_now(&mut self, path: &Path) {
         let mut q = self.shared.queue.lock().expect("lock");
         q.jobs.retain(|j| j.kind != Kind::Current && !(j.path == path && j.kind == Kind::Preload));
-        if !q.decoding(path) {
-            q.jobs.push_front(Job::new(path.to_path_buf(), Kind::Current, None));
-            self.shared.cv.notify_all();
+        let full = self.pinned.as_deref() == Some(path);
+        if let Some(job) = q.decoding(path) {
+            if full {
+                job.want_full.store(true, Ordering::Relaxed);
+            }
+            return;
         }
+        let job = Job::new(path.to_path_buf(), Kind::Current, None);
+        job.want_full.store(full, Ordering::Relaxed);
+        q.jobs.push_front(job);
+        self.shared.cv.notify_all();
     }
 
     /// 缩略图（可能是按之前的窗口大小做的）
@@ -406,7 +446,12 @@ impl Loader {
     pub(crate) fn reuse_preview(&mut self, path: &Path, decoded: &Arc<Decoded>, zoom: f32, tex: egui::TextureHandle) -> Option<Arc<Preview>> {
         let target = self.target?;
         let entry = self.cache.get_mut(path)?;
-        if !entry.full.as_ref()?.as_ref().is_ok_and(|d| Arc::ptr_eq(d, decoded)) {
+        let same_source = match &entry.full {
+            Some(Ok(full)) => Arc::ptr_eq(full, decoded),
+            Some(Err(_)) => false,
+            None => entry.preview_source.ptr_eq(&Arc::downgrade(decoded)),
+        };
+        if !same_source {
             return None;
         }
         let info = &decoded.info;
@@ -418,6 +463,7 @@ impl Loader {
         let preview = Arc::new(Preview { info: info.clone(), zoom, size: [w, h], tex });
         if zoom == default_zoom {
             entry.preview = Some(preview.clone());
+            entry.preview_source = Arc::downgrade(decoded);
             entry.evaluated = Some(target);
         }
         entry.full = None;
@@ -431,6 +477,10 @@ impl Loader {
             return None;
         }
         e.preview.clone()
+    }
+
+    pub(crate) fn can_preview(&self, path: &Path) -> bool {
+        self.cache.get(path).is_some_and(|e| e.can_preview)
     }
 
     pub fn get(&self, path: &Path) -> Option<Loaded> {
@@ -449,7 +499,7 @@ impl Loader {
         q.cancel(|j| !keep(&j.path));
         q.jobs.retain(|j| j.kind != Kind::Preload);
         for p in missing {
-            if !q.decoding(p) {
+            if q.decoding(p).is_none() {
                 q.jobs.push_back(Job::new(p.clone(), Kind::Preload, None));
             }
         }
@@ -486,7 +536,10 @@ impl Loader {
             let Some(Ok(d)) = &e.full else { continue };
             match (e.evaluated == self.target, &e.preview) {
                 // 缩略图做好了：原图放掉
-                (true, Some(_)) => e.full = None,
+                (true, Some(_)) => {
+                    e.preview_source = Arc::downgrade(d);
+                    e.full = None;
+                }
                 // 不适用（太小、原始大小、动图）：留着原图
                 (true, None) => {}
                 // 还没按这个窗口做过：先在后台缩小，做好前原图还在，切回来照样马上显示
@@ -529,13 +582,40 @@ impl Loader {
         self.shared.queue.lock().expect("lock").cancel(|_| true);
     }
 
-    /// 放进已解码好的结果（保存、改名后沿用），它就是当前图
+    pub(crate) fn file_stamp(&self, path: &Path) -> Option<FileStamp> {
+        self.cache.get(path)?.stamp
+    }
+
+    /// 缓存跟随文件改名。旧路径的任务作废，尚缺的原图按新路径重新请求。
+    pub(crate) fn renamed(&mut self, from: &Path, to: &Path) {
+        self.drain();
+        let pinned = self.pinned.as_deref() == Some(from);
+        let entry = self.cache.remove(from);
+        self.forget(from);
+        self.forget(to);
+        self.neighbors.retain(|p| p != to);
+        if let Some(entry) = entry {
+            self.cache.insert(to.to_path_buf(), entry);
+            self.dirty = true;
+        }
+        if pinned {
+            self.want_full(to);
+        } else {
+            self.request(to);
+        }
+    }
+
+    /// 放进已解码好的保存结果，它就是当前图
     pub fn insert(&mut self, path: &Path, result: Loaded) {
+        self.insert_saved(path, result, None);
+    }
+
+    pub(crate) fn insert_saved(&mut self, path: &Path, result: Loaded, stamp: Option<FileStamp>) {
         self.forget(path);
         self.current = Some(path.to_path_buf());
         self.pinned = None;
         self.neighbors.retain(|p| p != path);
-        self.cache.insert(path.to_path_buf(), Entry { full: Some(result), ..Default::default() });
+        self.cache.insert(path.to_path_buf(), Entry { full: Some(result), stamp, ..Default::default() });
         self.dirty = true;
     }
 
@@ -548,7 +628,7 @@ impl Loader {
         self.shared.queue.lock().expect("lock").cancel(|job| job.path == path);
     }
 
-    /// 取回解码完成的结果并整理缓存；返回这次收到了哪些图的完整解码。
+    /// 取回解码完成的结果并整理缓存；返回收到新图或错误的路径。
     /// 不叫醒解码线程：界面先按新的缓存换掉画面（换回缩略图时放掉原图），然后调用 `wake`
     pub fn poll(&mut self) -> Vec<PathBuf> {
         let done = self.drain();
@@ -602,8 +682,9 @@ mod tests {
     /// 像解码线程一样做完一个任务（解码结果由测试给出）；有 target 时也做缩略图
     fn finish(tx: &Sender<Done>, job: &Arc<Job>, full: Loaded, target: Option<Target>) {
         let ctx = egui::Context::default();
-        let (full, evaluated, preview) = complete(job, target, Some(&ctx), job.decoded.is_none().then_some(full));
-        tx.send(Done { job: job.clone(), full, evaluated, preview }).unwrap();
+        let mut output = Output { full: job.decoded.is_none().then_some(full), ..Default::default() };
+        output.shrink(job, target, Some(&ctx));
+        tx.send(Done { job: job.clone(), output }).unwrap();
     }
 
     fn red(l: &Loader, p: &Path) -> Option<u8> {
@@ -639,6 +720,63 @@ mod tests {
         finish(&tx, &new, still(2, 1, 150), None);
         assert_eq!(loader.poll(), vec![path.clone()]);
         assert_eq!(red(&loader, &path), Some(150));
+    }
+
+    #[test]
+    fn rename_keeps_preview_and_restarts_only_a_pending_original() {
+        let (mut loader, tx) = manual();
+        let (a, b, c) = (Path::new("a.jpg"), Path::new("b.jpg"), Path::new("c.jpg"));
+        loader.set_target(target());
+        loader.request(a);
+        let first = take(&loader).unwrap();
+        finish(&tx, &first, still(800, 600, 1), Some(target()));
+        loader.poll();
+        let preview = loader.fresh_preview(a).unwrap();
+        loader.renamed(a, b);
+        assert!(loader.preview(a).is_none());
+        assert!(Arc::ptr_eq(&preview, &loader.fresh_preview(b).unwrap()));
+        assert!(take(&loader).is_none());
+
+        loader.want_full(b);
+        let obsolete = take(&loader).unwrap();
+        loader.renamed(b, c);
+        assert!(!obsolete.active());
+        let new = take(&loader).unwrap();
+        assert_eq!(new.path, c);
+        finish(&tx, &obsolete, still(800, 600, 2), Some(target()));
+        finish(&tx, &new, still(800, 600, 3), Some(target()));
+        loader.poll();
+        assert_eq!(red(&loader, c), Some(3));
+        loader.renamed(c, a);
+        loader.poll();
+        assert_eq!(red(&loader, a), Some(3));
+        assert!(take(&loader).is_none());
+    }
+
+    #[test]
+    fn oversized_preview_follows_content_through_rename_and_replacement() {
+        let path = std::env::temp_dir().join(format!("liteview-header-{}.bmp", std::process::id()));
+        let opts = Options { max_alloc: 1024, ..Default::default() };
+        let (mut loader, tx) = manual();
+        for format in [image::ImageFormat::Png, image::ImageFormat::Bmp] {
+            image::RgbImage::new(64, 64).save_with_format(&path, format).unwrap();
+            loader.forget(&path);
+            assert!(loader.request(&path).is_none());
+            let job = take(&loader).unwrap();
+            let output = work(&job, None, None, &opts);
+            tx.send(Done { job, output }).unwrap();
+            loader.poll();
+            assert!(matches!(loader.get(&path), Some(Err(Error::TooLarge { .. }))));
+            assert_eq!(loader.can_preview(&path), format == image::ImageFormat::Png);
+            if format == image::ImageFormat::Png {
+                let new = path.with_extension("png");
+                loader.renamed(&path, &new);
+                assert!(loader.can_preview(&new));
+                assert!(!loader.can_preview(&path));
+                loader.renamed(&new, &path);
+            }
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -777,12 +915,12 @@ mod tests {
         loader.poll();
         let job = take(&loader).unwrap();
         assert_eq!(job.original_budget, Some(0));
-        let (full, evaluated, preview) = work(&job, Some(actual), None, &Options::default());
-        assert!(full.is_none());
+        let output = work(&job, Some(actual), None, &Options::default());
+        assert!(output.full.is_none());
         loader.request(&b);
         loader.preload(std::slice::from_ref(&a));
         assert!(take(&loader).is_none());
-        tx.send(Done { job, full, evaluated, preview }).unwrap();
+        tx.send(Done { job, output }).unwrap();
         assert!(loader.poll().is_empty());
         let retry = take(&loader).unwrap();
         assert_eq!(retry.kind, Kind::Current);
@@ -790,6 +928,21 @@ mod tests {
         finish(&tx, &retry, still(32, 32, 2), Some(actual));
         loader.poll();
         assert_eq!(red(&loader, &b), Some(2));
+    }
+
+    #[test]
+    fn switching_to_actual_updates_already_queued_preloads() {
+        let (mut loader, _) = manual();
+        loader.set_target(target());
+        loader.set_budget(1024);
+        let current = Path::new("a.jpg");
+        loader.insert(current, still(32, 32, 1));
+        assert!(loader.want_full(current).is_some());
+        loader.preload(&["b.jpg".into()]);
+        loader.set_target(Target { fit: FitMode::Actual, ..target() });
+        let job = take(&loader).unwrap();
+        assert_eq!(job.kind, Kind::Preload);
+        assert_eq!(job.original_budget, Some(0));
     }
 
     #[test]
@@ -836,7 +989,8 @@ mod tests {
         l.set_target(target());
         let path = Path::new("saved.png");
         l.preload(&[path.to_path_buf()]);
-        l.insert(path, still(800, 600, 7));
+        let saved = still(800, 600, 7).unwrap();
+        l.insert(path, Ok(saved.clone()));
         l.poll();
         assert!(l.wake_pending);
         assert!(l.neighbors.is_empty());
@@ -847,6 +1001,17 @@ mod tests {
         assert!(l.get(path).is_none());
         assert_eq!(l.fresh_preview(path).unwrap().size, [100, 75]);
         assert!(take(&l).is_none());
+
+        // 编辑中窗口改大，退出时界面才知道新的尺寸。缓存已放掉原图，界面还持有它。
+        let larger = Target { canvas: egui::vec2(200.0, 200.0), ..target() };
+        l.set_target(larger);
+        let new = make_preview(&saved, &larger, &egui::Context::default()).unwrap();
+        let other = still(800, 600, 8).unwrap();
+        assert!(l.reuse_preview(path, &other, new.zoom, new.tex.clone()).is_none());
+        assert!(l.reuse_preview(path, &saved, new.zoom, new.tex.clone()).is_some());
+        assert_eq!(l.fresh_preview(path).unwrap().size, [200, 150]);
+        l.insert(path, Ok(other));
+        assert!(l.reuse_preview(path, &saved, new.zoom, new.tex).is_none());
     }
 
     #[test]
@@ -900,6 +1065,55 @@ mod tests {
             assert!(l.want_full(path).is_none());
             assert_eq!(take(&l).unwrap().kind, Kind::Current);
         }
+    }
+
+    #[test]
+    fn preview_source_matches_full_levels_for_odd_edges_and_transparency() {
+        let cancelled = AtomicBool::new(false);
+        for alpha in [false, true] {
+            let pixels = image::RgbaImage::from_fn(1025, 305, |x, y| {
+                image::Rgba([x as u8, y as u8, (x + y) as u8, if alpha { (x * y) as u8 } else { 255 }])
+            });
+            let d = decode::from_rgba(pixels, "PNG");
+            let Content::Still { image, levels } = d.content else { unreachable!() };
+            let all: Vec<_> = std::iter::once(&image).chain(&levels).collect();
+            let sizes: Vec<_> = all.iter().map(|l| l.dimensions()).collect();
+            for (w, h) in [(520, 151), (513, 153), (513, 154), (257, 77), (1, 1)] {
+                let src = decode::preview_source(image.clone(), alpha, w, h, &cancelled).unwrap();
+                assert_eq!(&src, all[exact_source(&sizes, w, h)]);
+            }
+        }
+    }
+
+    #[test]
+    fn preview_racing_zoom_or_resize_retries_with_current_requirements() {
+        let path = std::env::temp_dir().join(format!("liteview-race-{}.png", std::process::id()));
+        image::RgbImage::new(800, 600).save(&path).unwrap();
+        let ctx = egui::Context::default();
+        for full in [false, true] {
+            let (mut loader, tx) = manual();
+            loader.set_target(target());
+            loader.request(&path);
+            let job = take(&loader).unwrap();
+            let output = work(&job, Some(target()), Some(&ctx), &Options::default());
+            assert!(output.full.is_none() && output.preview.is_some());
+            if full {
+                loader.want_full(&path);
+            } else {
+                loader.set_target(Target { canvas: egui::vec2(200.0, 200.0), ..target() });
+            }
+            assert!(take(&loader).is_none());
+            tx.send(Done { job, output }).unwrap();
+            loader.poll();
+            let job = take(&loader).unwrap();
+            let output = work(&job, loader.target, Some(&ctx), &Options::default());
+            tx.send(Done { job, output }).unwrap();
+            loader.poll();
+            assert_eq!(loader.get(&path).is_some(), full);
+            assert_eq!(loader.fresh_preview(&path).unwrap().size, if full { [100, 75] } else { [200, 150] });
+            assert!(loader.background_idle());
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

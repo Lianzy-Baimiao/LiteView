@@ -16,7 +16,7 @@ impl App {
     pub(crate) fn edit_toolbar(&mut self, ui: &mut egui::Ui, ed: &mut Editor) {
         let t = tr();
         ui.spacing_mut().item_spacing.x = 2.0;
-        let on = !ed.saving;
+        let on = !ed.busy();
         // 窗口变窄：先把画图工具收进下拉，再去掉撤销 / 重做按钮（Ctrl+Z / Ctrl+Y、右键菜单还在）
         let width = ui.available_width();
         let compact = width < 860.0;
@@ -105,7 +105,7 @@ impl App {
     /// 右边：完成（旁边的下拉：另存为、复制到剪贴板并退出）、取消
     fn done_cancel(&mut self, ui: &mut egui::Ui, ed: &mut Editor) {
         let t = tr();
-        let on = !ed.saving;
+        let on = !ed.busy();
         ui.spacing_mut().item_spacing.x = 2.0;
         let tex = crate::ui::icons::texture(ui.ctx(), Icon::Dropdown, 16.0);
         let img = egui::Image::new((tex.id(), vec2(16.0, 16.0))).tint(crate::ui::theme::palette(ui.ctx()).text);
@@ -120,8 +120,7 @@ impl App {
                 ui.close();
                 self.apply_crop(ed);
                 self.edit_finalize(ed);
-                self.edit_copy_all(ed);
-                ed.leave = true;
+                self.edit_copy(ed, super::CopyThen::Exit);
             }
         });
         let done = ui.add_enabled(on, egui::Button::new(egui::RichText::new(t.done).color(crate::ui::theme::palette(ui.ctx()).on_accent))

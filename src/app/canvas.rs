@@ -412,7 +412,7 @@ impl App {
         };
         let reduced = if let Error::TooLarge { width, height } = *e
             && let Some(cur) = &self.cur
-            && crate::decode::reduced::supports(&cur.path, width, height)
+            && self.loader.can_preview(&cur.path)
         {
             if self.reduced.paint(ui, rect, width, height) {
                 return;
