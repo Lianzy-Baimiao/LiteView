@@ -1,4 +1,4 @@
-# <img src="assets/app.png" alt="" width="42" align="center"> LiteView
+# <img src="assets/app.png" alt="" width="36" align="absmiddle"> LiteView
 
 **English** · [简体中文](README.zh-CN.md)
 
