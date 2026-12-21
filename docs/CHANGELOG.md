@@ -2,6 +2,13 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.21.1](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.21.1)（2026-12-21）
+
+作者：lianzy
+
+- **Windows 安装向导跟随系统显示语言**。简体中文和繁体中文 Windows 分别显示对应的中文界面，其他语言回退到英文。许可协议、桌面快捷方式和「打开方式」选项均已本地化。
+- **升级时重新识别语言**。旧安装包记录的英文选项曾导致升级向导持续显示英文。现在可以直接运行新版安装包完成升级。
+
 ## [v1.21.0](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.21.0)（2026-12-21）
 
 作者：lianzy

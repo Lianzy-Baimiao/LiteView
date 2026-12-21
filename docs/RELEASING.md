@@ -23,6 +23,8 @@ Windows 安装包需 Inno Setup 6：
 程序不需要管理员权限；安装包也按当前用户安装。请用隔离账户或虚拟机验证安装、升级、注册关联、卸载。
 不要为了测试在开发者的日常账户里改默认应用。
 
+在 Windows 上运行 `python -X utf8 packaging/check_installer_language.py dist/LiteView-vX.Y.Z-windows-x64-setup.exe` 可在隔离桌面检查实际安装器的许可页。发布流程也在旧版安装记录存在时检查系统默认语言、简体中文、繁体中文和英文。
+
 ## CI 与版本发布
 
 - 普通 CI 执行三平台静态检查、Rust 测试、构建；Windows 的普通 CI 与 Release 均检查最终 EXE 的图标、版本和清单资源。
@@ -37,7 +39,7 @@ Windows 安装包需 Inno Setup 6：
 
 ## Microsoft Store MSIX
 
-产品身份来自已经预留的 LiteView（Store ID `9PCG7D394JFC`），源清单位于 `packaging/msix/AppxManifest.xml`。产品版本 `X.Y.Z` 对应商店包版本 `X.Y.Z.0`：本版 `1.21.0` 对应 `1.21.0.0`，历史版本见[商店提交记录](STORE-LISTING.md)。商店包第一段必须非零、第四段必须为零。每次已提交版本更新应使用更高版本，不覆盖旧包。
+产品身份来自已经预留的 LiteView（Store ID `9PCG7D394JFC`），源清单位于 `packaging/msix/AppxManifest.xml`。产品版本 `X.Y.Z` 对应商店包版本 `X.Y.Z.0`：本版 `1.21.1` 对应 `1.21.1.0`，历史版本见[商店提交记录](STORE-LISTING.md)。商店包第一段必须非零、第四段必须为零。每次已提交版本更新应使用更高版本，不覆盖旧包。
 
 Windows MSVC 的 CI 和 Release 使用 `RUSTFLAGS=-C target-feature=+crt-static`，静态链接 VC 运行库。MSIX 打包器读取 PE 导入表，拒绝未附带的 VCRUNTIME/MSVCP/MinGW 运行库；不因为开发机装了运行库就假设用户也有。
 
@@ -46,7 +48,7 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static' # MSVC
 cargo build --locked --release
 cargo about generate --locked -o LICENSES.html packaging/licenses.hbs
 python -m unittest discover -s packaging -p 'test_*.py'
-python packaging/msix.py --binary target/release/LiteView.exe --store-version 1.21.0.0 --makeappx 'C:\Program Files (x86)\Windows Kits\10\bin\<SDK版本>\x64\makeappx.exe'
+python packaging/msix.py --binary target/release/LiteView.exe --store-version 1.21.1.0 --makeappx 'C:\Program Files (x86)\Windows Kits\10\bin\<SDK版本>\x64\makeappx.exe'
 ```
 
 MakePri 与 MakeAppx 必须来自 Windows SDK。默认在同目录寻找 MakePri，也可显式传 `--makepri`。打包器不安装任何包/证书，不关闭验证，不需要商用证书；输出未签名的商店提交候选及 JSON 记录（版本、身份、SHA-256、导入DLL和暂存路径）。输出目录默认 `dist/store`，已有同名产物会拒绝覆盖；本地重试用新的 `--output`。暂存布局保留，不递归删除已有目录。
