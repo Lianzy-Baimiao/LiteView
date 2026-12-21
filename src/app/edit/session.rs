@@ -444,6 +444,62 @@ mod tests {
     }
 
     #[test]
+    fn mouse_shortcuts_leave_editor_pan_gestures_available() {
+        use crate::shortcuts::{Action, Chord, Mode};
+        for button in [PointerButton::Middle, PointerButton::Primary] {
+            let ctx = egui::Context::default();
+            let mut settings = Settings { ask_default_app: false, ..Default::default() };
+            settings.shortcuts.assign(Mode::Edit, Action::Select, Some(Chord::mouse(button))).unwrap();
+            let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+            app.show_pasted(crate::decode::from_rgba(RgbaImage::new(400, 300), "PNG"));
+            app.enter_edit(Tool::Pencil);
+            let start = pos2(500.0, 400.0);
+            let end = start + vec2(32.0, 10.0);
+            let press = |pos, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+            let space = |pressed| Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+            pass(&mut app, &ctx, vec![Event::PointerMoved(start)], false);
+            if button == PointerButton::Primary {
+                pass(&mut app, &ctx, vec![space(true)], false);
+            }
+            pass(&mut app, &ctx, vec![press(start, true)], false);
+            assert!(pass(&mut app, &ctx, vec![Event::PointerMoved(end)], false), "pan with {button:?}");
+            assert_eq!(app.view.offset, end - start);
+            pass(&mut app, &ctx, vec![press(end, false), space(false)], false);
+            assert_eq!(app.editor.as_ref().unwrap().tool, Tool::Pencil);
+            assert!(!app.editor.as_ref().unwrap().doc.modified());
+            // 在 Windows 上保留单独的设置窗口，图片窗口仍能操作。
+            #[cfg(windows)]
+            app.open_settings(None);
+            pass(&mut app, &ctx, vec![press(end, true)], false);
+            pass(&mut app, &ctx, vec![press(end, false)], false);
+            assert_eq!(app.editor.as_ref().unwrap().tool, Tool::Select);
+        }
+    }
+
+    #[test]
+    fn bound_primary_drag_still_draws_from_the_press_position() {
+        use crate::shortcuts::{Action, Chord, Mode};
+        let ctx = egui::Context::default();
+        let mut settings = Settings { ask_default_app: false, ..Default::default() };
+        let button = PointerButton::Primary;
+        settings.shortcuts.assign(Mode::Edit, Action::Select, Some(Chord::mouse(button))).unwrap();
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(400, 300), "PNG"));
+        app.enter_edit(Tool::Pencil);
+        let start = pos2(470.0, 400.0);
+        let end = start + vec2(60.0, 0.0);
+        let press = |pos, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+        pass(&mut app, &ctx, vec![Event::PointerMoved(start)], false);
+        pass(&mut app, &ctx, vec![press(start, true)], false);
+        pass(&mut app, &ctx, vec![Event::PointerMoved(end), press(end, false)], false);
+        let ed = app.editor.as_ref().unwrap();
+        assert_eq!(ed.tool, Tool::Pencil);
+        assert!(ed.doc.modified());
+        let p = app.screen_to_image(ed, start);
+        assert_ne!(ed.doc.image.get_pixel(p.x as u32, p.y as u32)[3], 0);
+    }
+
+    #[test]
     fn bound_mouse_clicks_do_not_draw_or_open_an_editor_menu() {
         use crate::shortcuts::{Action, Chord, Mode};
         let ctx = egui::Context::default();

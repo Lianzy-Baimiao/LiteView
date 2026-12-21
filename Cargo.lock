@@ -2165,7 +2165,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "liteview"
-version = "1.20.0"
+version = "1.21.0"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -2189,6 +2189,7 @@ dependencies = [
  "rayon",
  "resvg",
  "rfd",
+ "same-file",
  "serde",
  "serde_json",
  "skrifa",

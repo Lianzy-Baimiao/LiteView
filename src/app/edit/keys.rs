@@ -9,7 +9,7 @@ use crate::app::App;
 
 impl App {
     pub(crate) fn edit_keys(&mut self, ctx: &egui::Context, ed: &mut Editor, mouse_action: Option<Action>) {
-        if self.dialog.is_some() || self.settings_page.is_some() || self.printing() || ed.resize.is_some() || ed.save_options.is_some() || ed.busy() {
+        if self.modal_open() || ed.resize.is_some() || ed.save_options.is_some() || ed.busy() {
             return;
         }
         let dropped: Option<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).next());
@@ -143,7 +143,7 @@ impl App {
                         }
                     }
                 }
-                Drag::Select(_) | Drag::Pan => {}
+                Drag::Select(_) | Drag::Pan(_) => {}
             }
         } else if ed.crop.is_some() {
             self.cancel_crop(ed);

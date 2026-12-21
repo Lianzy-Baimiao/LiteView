@@ -259,7 +259,11 @@ impl App {
         match self.folder.poll() {
             Polled::Nothing => {}
             Polled::Changed => {
-                self.loader.preload(&self.folder.neighbors(self.settings.preload as usize));
+                if self.cur.is_none() && self.folder.current().is_some() {
+                    self.show_current();
+                } else {
+                    self.loader.preload(&self.folder.neighbors(self.settings.preload as usize));
+                }
                 ctx.request_repaint();
             }
             // 当前图被外部删除或移走：和在这里删除一样显示下一张
@@ -432,8 +436,8 @@ impl App {
     }
 
     pub(super) fn paste_or_prompt(&mut self, image: Box<Decoded>) {
-        if self.needs_rotation_prompt() {
-            self.dialog = Some(Dialog::SaveRotation { after: After::Paste(image) });
+        if self.rotation_save.is_some() || self.needs_rotation_prompt() {
+            self.defer_for_rotation(After::Paste(image));
         } else {
             self.show_pasted(*image);
         }

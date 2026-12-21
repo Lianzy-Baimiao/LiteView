@@ -41,7 +41,7 @@ pub(crate) enum Notice {
     Toast(String),
     Appearance(u64, crate::settings::Appearance),
     Paste(u64, Paste),
-    Saved(PathBuf, Option<FileStamp>),
+    Saved(PathBuf, Result<Option<FileStamp>, String>),
     RotationSaved(Result<Option<FileStamp>, String>),
     Deleted { forever: bool, result: Result<(), String> },
     /// 另一个实例发来的「打开这个文件」
@@ -155,6 +155,9 @@ pub struct App {
     pub(crate) dpi_zoom: Option<(f32, f32)>,
     pub(crate) fullscreen: bool,
     pub(crate) allow_close: bool,
+    exports: Vec<PathBuf>,
+    close_after_exports: bool,
+    export_error: Option<String>,
     pub(crate) paste_seq: u32,
     /// 粘贴解码可能晚于切图、进出编辑或下一次粘贴。只接受当前请求的结果。
     paste_epoch: u64,
@@ -516,6 +519,9 @@ impl App {
             dpi_zoom: None,
             fullscreen: false,
             allow_close: false,
+            exports: Vec::new(),
+            close_after_exports: false,
+            export_error: None,
             paste_seq: 0,
             paste_epoch: 0,
             titlebar_dark: None,
@@ -646,7 +652,7 @@ impl App {
                     }
                 }
                 Notice::Paste(epoch, paste) => {
-                    if epoch != self.paste_epoch || self.modal_open() || self.rotation_save.is_some() {
+                    if epoch != self.paste_epoch || self.modal_open() {
                         continue;
                     }
                     match paste {
@@ -669,16 +675,7 @@ impl App {
                 Notice::EditCopied(result) => self.with_editor(|app, ed| app.edit_copied(ed, result)),
                 Notice::RotationSaved(result) => self.rotation_saved(result),
                 Notice::Deleted { forever, result } => self.delete_finished(forever, result),
-                Notice::Saved(p, stamp) => {
-                    self.thumbnails.invalidate(&p);
-                    self.loader.forget(&p);
-                    self.remember_save(&p, stamp);
-                    self.show_toast(crate::i18n::tr().saved.to_owned());
-                    // 保存的是正在看的图：重新载入（旋转已写进文件，载入后显示方向复位）
-                    if self.rotation_save.is_none() && self.cur.as_ref().is_some_and(|c| c.path == p) {
-                        self.reload_current();
-                    }
-                }
+                Notice::Saved(path, result) => self.export_finished(path, result),
             }
         }
         if self.pending_open.is_none() || self.rotation_save.is_some() || self.printing() || self.settings_modal()
@@ -901,6 +898,9 @@ impl App {
         if self.editor.is_none() {
             self.update_target(ui);
         }
+        // 先拦截关闭，避免同一帧收到导出失败后直接退出。
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        let waiting = closing && self.defer_close_for_exports(&ctx);
         self.poll_notices(&ctx);
         self.poll_loader(&ctx);
         self.poll_watch(&ctx);
@@ -936,7 +936,7 @@ impl App {
         self.rename_ui(&ctx);
         #[cfg(windows)]
         self.print_ui(&ctx);
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+        if closing && !waiting && !self.defer_close_for_exports(&ctx) && !self.allow_close {
             if self.editor.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 if self.dialog.is_none() {
@@ -965,6 +965,17 @@ impl App {
             profile.record(start);
         }
         self.pacer.pace(self.settings.frame_cap, || refresh_hz(hwnd));
+    }
+
+    /// 等待所有另存为任务结束，再交给编辑和旋转的关闭确认。
+    fn defer_close_for_exports(&mut self, ctx: &egui::Context) -> bool {
+        if self.exports.is_empty() {
+            return false;
+        }
+        self.close_after_exports = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        self.show_toast(crate::i18n::tr().saving);
+        true
     }
 
     /// 窗口关闭：存设置

@@ -56,6 +56,8 @@ strings! {
     webp_lossless: "WebP 无损压缩", "Lossless WebP";
     webp_quality: "WebP 有损品质", "Lossy WebP quality";
     saved_unverified: "文件已写入 {}，但读回校验失败。编辑内容仍保留，请检查文件后再关闭。", "File written to {}, but verification failed. Edits are kept; check the file before closing.";
+    rotation_reload_failed: "旋转已写入，但重新加载失败。后续操作已取消，请检查文件。", "Rotation saved, but reloading failed. Pending actions were canceled. Please check the file.";
+    export_new_file: "请另选文件名，避免用单帧覆盖原动画。", "Choose another file name to avoid replacing the animation with a single frame.";
     save_drops_exif: "此格式不保留 EXIF。", "This format does not preserve EXIF.";
     save_drops_icc: "此格式不保留 ICC 色彩配置，其他软件中的颜色可能不同。", "This format does not preserve ICC profiles; colors may differ in other apps.";
     save_flattens_alpha: "透明区域保存为白色背景；当前画布及撤销记录保留透明度。", "Transparency is flattened onto white in the file; the canvas and undo history keep alpha.";

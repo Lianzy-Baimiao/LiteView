@@ -97,13 +97,17 @@ impl Folder {
     /// 打开一张图并在后台扫描它所在的文件夹；扫描完成时让界面重绘
     pub fn open(path: &Path, order: Order, ctx: Option<egui::Context>) -> Self {
         let mut f = Self::single(path.to_path_buf());
-        f.start_scan(order, ctx, false);
+        if let Some(dir) = f.dir().map(PathBuf::from) {
+            f.start_scan(dir, order, ctx, false);
+        }
         f
     }
 
     /// 文件夹有变化、或又从外面打开了这里的一张图：在后台重新扫描（正在扫描的作废）。跟随资源管理器时也重新问它的顺序
     pub fn rescan(&mut self, order: Order, ctx: Option<egui::Context>) {
-        self.start_scan(order, ctx, true);
+        if let Some(dir) = self.dir().map(PathBuf::from) {
+            self.start_scan(dir, order, ctx, true);
+        }
     }
 
     /// 换成固定的排序（设置里改的）：就地重排，当前图不变
@@ -119,8 +123,7 @@ impl Folder {
         }
     }
 
-    fn start_scan(&mut self, order: Order, ctx: Option<egui::Context>, rescan: bool) {
-        let Some(dir) = self.dir().map(Path::to_path_buf) else { return };
+    fn start_scan(&mut self, dir: PathBuf, order: Order, ctx: Option<egui::Context>, rescan: bool) {
         let current = self.current().map(Path::to_path_buf);
         let (tx, rx) = channel();
         self.scan = Some((rx, rescan));
@@ -229,6 +232,15 @@ impl Folder {
     pub fn go(&mut self, index: usize) {
         if !self.files.is_empty() {
             self.index = index.min(self.files.len() - 1);
+        }
+    }
+
+    /// 初次扫描尚未完成时，删掉唯一已知项也要在原目录中寻找下一张。
+    pub(crate) fn deleted_current(&mut self, order: Order, ctx: egui::Context) {
+        let rescan = self.dir().filter(|_| self.scanning()).map(PathBuf::from);
+        self.remove_current();
+        if let Some(dir) = rescan {
+            self.start_scan(dir, order, Some(ctx), true);
         }
     }
 

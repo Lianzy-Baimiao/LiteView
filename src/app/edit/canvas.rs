@@ -217,7 +217,7 @@ impl App {
         let icon = match &ed.drag {
             Some(Drag::Crop { action: super::crop::CropAction::Corner(index), .. }) => handle_cursor(*index),
             Some(Drag::Crop { action: super::crop::CropAction::Move(_), .. }) => CursorIcon::Move,
-            Some(Drag::Pan) => CursorIcon::Grabbing,
+            Some(Drag::Pan(_)) => CursorIcon::Grabbing,
             Some(Drag::Move { .. }) => CursorIcon::Move,
             Some(Drag::Handle { index, .. }) => handle_cursor(*index),
             Some(Drag::ShapeEdit { handle: None, .. } | Drag::TextMove { .. }) => CursorIcon::Move,

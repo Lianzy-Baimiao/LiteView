@@ -63,38 +63,61 @@ impl App {
         let space = ctx.input(|i| i.key_down(egui::Key::Space)) && !ctx.egui_wants_keyboard_input();
         let shift = ctx.input(|i| i.modifiers.shift);
         let blocked = ed.popup_was_open || ed.busy();
+        let click_dist = ctx.options(|o| o.input_options.max_click_dist);
+        if !allow_shortcuts {
+            ed.pending_press = None;
+        }
         let events: Vec<Event> = ctx.input(|i| i.events.clone());
         for e in events {
             match e {
                 Event::PointerButton { pos, button, pressed: true, modifiers } if ed.drag.is_none() && resp.hovered() && !blocked => {
-                    // 快捷键拥有这次按下，避免松开触发命令前先在图片上落笔。
-                    if allow_shortcuts && self.settings.shortcuts.mouse_binding(crate::shortcuts::Mode::Edit, button, modifiers).is_some() {
+                    if matches!(button, PointerButton::Extra1 | PointerButton::Extra2) {
                         continue;
                     }
-                    let p = self.screen_to_image(ed, pos);
-                    match button {
-                        PointerButton::Middle => ed.drag = Some(Drag::Pan),
-                        PointerButton::Primary if space => ed.drag = Some(Drag::Pan),
-                        PointerButton::Primary => self.press(ed, p, pos, false),
-                        PointerButton::Secondary if !matches!(ed.tool, Tool::Select | Tool::Crop | Tool::Redact) => self.press(ed, p, pos, true),
-                        _ => {}
+                    if allow_shortcuts && self.settings.shortcuts.mouse_binding(crate::shortcuts::Mode::Edit, button, modifiers).is_some() {
+                        ed.pending_press = Some((button, pos, space));
+                    } else {
+                        self.begin_drag(ed, button, pos, space);
                     }
                 }
-                Event::PointerMoved(pos) if ed.drag.is_some() => {
-                    let p = self.screen_to_image(ed, pos);
-                    self.drag_to(ed, p, shift);
+                Event::PointerMoved(pos) => {
+                    if let Some((button, origin, pan)) = ed.pending_press && pos.distance(origin) > click_dist {
+                        self.begin_drag(ed, button, origin, pan);
+                    }
+                    if let Some(Drag::Pan(last)) = &mut ed.drag {
+                        self.view.offset += pos - *last;
+                        self.view.fitted = false;
+                        *last = pos;
+                    } else if ed.drag.is_some() {
+                        let p = self.screen_to_image(ed, pos);
+                        self.drag_to(ed, p, shift);
+                    }
                 }
-                Event::PointerButton { pressed: false, .. } if ed.drag.is_some() => self.release(ed),
+                Event::PointerButton { button, pressed: false, .. } => {
+                    if ed.pending_press.is_some_and(|(b, ..)| b == button) {
+                        ed.pending_press = None;
+                    }
+                    self.release(ed);
+                }
                 _ => {}
             }
         }
-        if matches!(ed.drag, Some(Drag::Pan)) {
-            self.view.offset += ctx.input(|i| i.pointer.delta());
-            self.view.fitted = false;
-        }
         // 松开时鼠标在窗口外：没有收到松开事件
-        if ed.drag.is_some() && !ctx.input(|i| i.pointer.any_down()) {
+        if !ctx.input(|i| i.pointer.any_down()) {
+            ed.pending_press = None;
             self.release(ed);
+        }
+    }
+
+    fn begin_drag(&mut self, ed: &mut Editor, button: PointerButton, pos: Pos2, space: bool) {
+        ed.pending_press = None;
+        let p = self.screen_to_image(ed, pos);
+        match button {
+            PointerButton::Middle => ed.drag = Some(Drag::Pan(pos)),
+            PointerButton::Primary if space => ed.drag = Some(Drag::Pan(pos)),
+            PointerButton::Primary => self.press(ed, p, pos, false),
+            PointerButton::Secondary if !matches!(ed.tool, Tool::Select | Tool::Crop | Tool::Redact) => self.press(ed, p, pos, true),
+            _ => {}
         }
     }
 
@@ -216,7 +239,7 @@ impl App {
                     ed.doc.mark(part);
                 }
             }
-            Some(Drag::Crop { .. } | Drag::Shape(_) | Drag::ShapeEdit { .. } | Drag::TextMove { .. } | Drag::TextWidth { .. } | Drag::Pan) | None => {}
+            Some(Drag::Crop { .. } | Drag::Shape(_) | Drag::ShapeEdit { .. } | Drag::TextMove { .. } | Drag::TextWidth { .. } | Drag::Pan(_)) | None => {}
         }
     }
 

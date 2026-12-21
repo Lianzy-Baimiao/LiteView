@@ -30,7 +30,7 @@ Press **M** and choose a brush or rectangle. **Solid** follows the primary color
 
 ## Work with animations
 
-Play GIF, APNG and animated WebP files, adjust playback speed or pause and step through frames. Right-click to choose **Copy animation file** or **Copy current frame**. By default, **Ctrl+C** copies the original file for GIFs and the current frame for other animations. Keep the source file in place until you paste it. Pause a GIF and click the camera on the playback bar to save the current frame at its original resolution. The default name is `filename-frame.png`, with frames numbered from 1.
+Play GIF, APNG and animated WebP files, adjust playback speed or pause and step through frames. Right-click to choose **Copy animation file** or **Copy current frame**. By default, **Ctrl+C** copies the original file for GIFs and the current frame for other animations. Keep the source file in place until you paste it. Pause a GIF and click the camera on the playback bar to save the current frame at its original resolution. The default name is `filename-frame.png`, with frames numbered from 1. Choose a different file name from the original animation. LiteView waits for the export to finish before closing.
 
 ![A GIF paused on frame 4 of 48 with the timeline and speed controls visible](docs/images/readme-v1.19.0/animation.png)
 

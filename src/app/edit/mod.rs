@@ -77,7 +77,7 @@ pub(crate) enum Drag {
         index: usize,
         from: egui::Rect,
     },
-    Pan,
+    Pan(egui::Pos2),
     /// 涂抹：画笔打码、铅笔、刷子、橡皮擦
     Stroke(Stroke),
     /// 框选打码：起点与这一框
@@ -137,6 +137,8 @@ pub(crate) struct Editor {
     pub crop_ratio: crate::editor::crop::Ratio,
     pub floating: Option<Floating>,
     pub drag: Option<Drag>,
+    /// 绑定了单击快捷键的按键，越过拖动阈值后从原按下位置开始编辑。
+    pending_press: Option<(egui::PointerButton, egui::Pos2, bool)>,
     pub src: Source,
     /// 光标所在的图片像素
     pub cursor: Option<egui::Pos2>,
@@ -180,6 +182,7 @@ impl Editor {
             crop_ratio: crate::editor::crop::Ratio::Original,
             floating: None,
             drag: None,
+            pending_press: None,
             src,
             cursor: None,
             copied_rev: None,

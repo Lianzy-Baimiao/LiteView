@@ -32,11 +32,6 @@ pub(super) fn copy_message(result: Result<(), String>) -> String {
     }
 }
 
-fn saved(path: std::path::PathBuf) -> Notice {
-    let stamp = super::FileStamp::read(&path);
-    Notice::Saved(path, stamp)
-}
-
 /// 浮动选区只用原尺寸首帧，显示时自行处理显卡尺寸限制。
 fn paste_pixels(path: &std::path::Path, mut opts: crate::decode::Options) -> Option<Paste> {
     opts.pyramid = false;
@@ -106,24 +101,33 @@ impl App {
     }
 
     /// 先固定调用时的像素。播放尚未追上进度条时，在后台解出请求的帧。
+    fn displayed_pixels(
+        &self,
+        decoded: Arc<crate::decode::Decoded>,
+        index: usize,
+        xf: Transform,
+    ) -> impl FnOnce() -> Result<Arc<image::RgbaImage>, String> + Send + 'static {
+        let snapshot = self.animation_snapshot(index);
+        move || {
+            let img = snapshot.map_or_else(|| decoded.content.image_at(index), Ok).map_err(|e| {
+                log::warn!("取动图帧失败：{e:?}");
+                tr().err_corrupt.to_owned()
+            })?;
+            Ok(if xf.is_identity() { img } else { Arc::new(save::apply_transform(&img, xf)) })
+        }
+    }
+
     fn spawn_with_pixels(
         &self,
         decoded: Arc<crate::decode::Decoded>,
         index: usize,
-        xf: crate::viewer::view::Transform,
+        xf: Transform,
         action: impl FnOnce(Arc<image::RgbaImage>) -> Option<Notice> + Send + 'static,
     ) {
-        let snapshot = self.animation_snapshot(index);
-        self.spawn(move || {
-            let img = match snapshot.map_or_else(|| decoded.content.image_at(index), Ok) {
-                Ok(img) if xf.is_identity() => img,
-                Ok(img) => Arc::new(save::apply_transform(&img, xf)),
-                Err(e) => {
-                    log::warn!("取动图帧失败：{e:?}");
-                    return Some(Notice::Toast(tr().err_corrupt.to_owned()));
-                }
-            };
-            action(img)
+        let pixels = self.displayed_pixels(decoded, index, xf);
+        self.spawn(move || match pixels() {
+            Ok(img) => action(img),
+            Err(e) => Some(Notice::Toast(e)),
         });
     }
 
@@ -222,11 +226,10 @@ impl App {
         self.loader.forget(&path);
         if current {
             self.view.xf = Default::default();
-            self.folder.remove_current();
+            self.folder.deleted_current(self.settings.order(), self.ctx.clone());
             self.show_current();
-        }
-        // 若用户已翻页，只更新原目录的列表，避免跳回刚删除的文件。
-        if self.folder.dir() == path.parent() && (!current || self.folder.scanning()) {
+        } else if self.folder.dir() == path.parent() {
+            // 若用户已翻页，只更新原目录的列表，避免跳回刚删除的文件。
             self.folder.rescan(self.settings.order(), Some(self.ctx.clone()));
         }
         self.show_toast(if forever {
@@ -260,16 +263,66 @@ impl App {
             d = d.set_directory(dir);
         }
         let Some(dest) = d.save_file() else { return };
+        self.export_frame(dest, decoded, index, xf);
+    }
+
+    fn export_frame(&mut self, dest: std::path::PathBuf, decoded: Arc<crate::decode::Decoded>, index: usize, xf: Transform) {
+        use crate::viewer::folder::same_path;
+        if decoded.is_animated()
+            && let Some(c) = self.cur.as_ref().filter(|c| !c.clipboard)
+            && (same_path(&c.path, &dest) || same_file::is_same_file(&c.path, &dest).unwrap_or(false))
+        {
+            self.show_toast(tr().export_new_file);
+            return;
+        }
+        if self.exports.iter().any(|path| same_path(path, &dest)) {
+            self.show_toast(tr().saving);
+            return;
+        }
         let fmt = Format::from_path(&dest).unwrap_or(Format::Png);
         let q = if fmt == Format::WebP { self.settings.webp_quality } else { self.settings.jpeg_quality };
         let webp_lossless = self.settings.webp_lossless;
         let meta = save_as_meta(&decoded.info, self.settings.keep_metadata);
-        self.spawn_with_pixels(decoded, index, xf, move |img| {
-            Some(match save::write_with_mode(&dest, &img, fmt, q, &meta, webp_lossless) {
-                Ok(()) => saved(dest),
-                Err(e) => Notice::Toast(fill(tr().failed, &[&e])),
-            })
+        let pixels = self.displayed_pixels(decoded, index, xf);
+        self.exports.push(dest.clone());
+        self.spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let img = pixels()?;
+                save::write_with_mode(&dest, &img, fmt, q, &meta, webp_lossless)?;
+                Ok(FileStamp::read(&dest))
+            })).unwrap_or_else(|_| Err(tr().err_corrupt.to_owned()));
+            Some(Notice::Saved(dest, result))
         });
+    }
+
+    pub(super) fn export_finished(&mut self, path: std::path::PathBuf, result: Result<Option<FileStamp>, String>) {
+        self.exports.retain(|p| *p != path);
+        match result {
+            Ok(stamp) => {
+                self.thumbnails.invalidate(&path);
+                self.loader.forget(&path);
+                self.remember_save(&path, stamp);
+                if self.rotation_save.is_none() && self.cur.as_ref().is_some_and(|c| c.path == path) {
+                    self.reload_current();
+                }
+            }
+            Err(e) => {
+                self.close_after_exports = false;
+                self.export_error = Some(fill(tr().failed, &[&e]));
+            }
+        }
+        if !self.exports.is_empty() {
+            return;
+        }
+        // 并发导出中任意一项失败，都保留窗口和失败提示。
+        let close = std::mem::take(&mut self.close_after_exports);
+        if let Some(error) = self.export_error.take() {
+            self.show_toast(error);
+        } else if close {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.show_toast(tr().saved);
+        }
     }
 
     /// 设为桌面背景：按显示方向存一份到配置目录（原图被移走、删除后背景还在；HEIC 等格式也能用）
@@ -351,6 +404,7 @@ impl App {
         if self.current_info().is_none() {
             if self.cur.as_ref().is_none_or(|c| c.loaded.is_some()) {
                 self.rotation_save = None;
+                self.show_toast(tr().rotation_reload_failed);
             }
             return;
         }
@@ -483,6 +537,64 @@ mod tests {
             assert!(Arc::ptr_eq(&ed.doc.image, &original));
             assert!(!ed.doc.modified());
         }
+    }
+
+    #[test]
+    fn animation_export_protects_source_and_waits_for_all_writes_before_close() {
+        use egui::ViewportCommand::{CancelClose, Close};
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, anim_autoplay: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let dir = std::env::temp_dir().join(format!("liteview-export-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("animation.webp");
+        let original = include_bytes!("../../tests/fixtures/animation.webp");
+        std::fs::write(&path, original).unwrap();
+        let decoded = Arc::new(crate::decode::decode_file(&path, &Default::default()).unwrap());
+        app.cur = Some(crate::app::Current { path: path.clone(), loaded: None, preview: None, since: Instant::now(), clipboard: false });
+        app.on_loaded(Ok(decoded.clone()));
+        let alias = dir.join("alias.webp");
+        std::fs::hard_link(&path, &alias).unwrap();
+        for dest in [path.clone(), alias.clone()] {
+            app.export_frame(dest, decoded.clone(), 1, Default::default());
+            assert!(app.exports.is_empty());
+            assert_eq!(app.toast.take().unwrap().0, tr().export_new_file);
+        }
+        let wait = |app: &mut App| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            assert!(app.defer_close_for_exports(&ctx));
+            while !app.exports.is_empty() {
+                assert!(Instant::now() < deadline);
+                app.poll_notices(&ctx);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(!app.close_after_exports);
+            let output = crate::ui::test_frame(&ctx, Default::default(), |_| {});
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            assert!(commands.contains(&CancelClose));
+            commands.contains(&Close)
+        };
+        app.export_frame(dir.join("missing/bad.png"), decoded.clone(), 1, Default::default());
+        app.export_frame(dir.join("good.png"), decoded.clone(), 1, Default::default());
+        assert!(!wait(&mut app));
+        assert_ne!(app.toast.take().unwrap().0, tr().saved);
+        std::fs::remove_file(dir.join("good.png")).unwrap();
+        for index in [1, 2, 1] {
+            app.export_frame(dir.join(format!("{index}.png")), decoded.clone(), index, Default::default());
+        }
+        assert_eq!(app.exports.len(), 2);
+        assert!(wait(&mut app));
+        for index in [1, 2] {
+            let dest = dir.join(format!("{index}.png"));
+            assert_eq!(image::open(&dest).unwrap().to_rgba8(), *decoded.content.image_at(index).unwrap());
+            std::fs::remove_file(dest).unwrap();
+        }
+        for source in [path, alias] {
+            assert_eq!(std::fs::read(&source).unwrap(), original.as_slice());
+            std::fs::remove_file(source).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -703,6 +815,59 @@ mod tests {
         assert_eq!(app.current_info().unwrap().width, 34);
         assert!(app.cur.as_ref().unwrap().clipboard);
         assert!(app.view.xf.is_identity());
+        app.rotation_save = Some(RotationSave { target: Default::default(), queued: None, after: None, reloading: true });
+        app.tx.send(Notice::Paste(app.paste_epoch, Paste::Image(Box::new(image(55))))).unwrap();
+        app.poll_notices(&ctx);
+        assert_eq!(app.current_info().unwrap().width, 34);
+        app.finish_rotation_reload(&ctx);
+        assert_eq!(app.current_info().unwrap().width, 55);
+    }
+
+    #[test]
+    fn deleting_during_initial_scan_loads_a_surviving_neighbor() {
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, sort_explorer: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(1, Default::default(), 1 << 20), Default::default(), &ctx);
+        let dir = std::env::temp_dir().join(format!("liteview-scan-delete-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("first.png");
+        let next = dir.join("next.png");
+        let bytes = save::encode(&image::RgbaImage::new(7, 3), Format::Png, 90).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::write(&next, bytes).unwrap();
+        app.folder = crate::viewer::folder::Folder::open(&path, app.settings.order(), None);
+        assert!(app.folder.scanning());
+        std::fs::remove_file(&path).unwrap();
+        app.deleting = Some(path);
+        app.delete_finished(true, Ok(()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.folder.scanning() || app.cur.as_ref().is_some_and(|c| c.loaded.is_none()) {
+            assert!(Instant::now() < deadline);
+            app.poll_loader(&ctx);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::fs::remove_file(&next).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        assert_eq!(app.folder.current(), Some(next.as_path()));
+        assert_eq!(app.current_info().unwrap().width, 7);
+    }
+
+    #[test]
+    fn failed_rotation_reload_warns_and_cancels_pending_close() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.cur = Some(crate::app::Current {
+            path: "rotated.png".into(), loaded: Some(Err(crate::decode::Error::Unsupported)), preview: None,
+            since: std::time::Instant::now(), clipboard: false,
+        });
+        app.rotation_save = Some(RotationSave {
+            target: save::transform_of(6), queued: Some(save::transform_of(3)), after: Some(After::Close), reloading: true,
+        });
+        app.finish_rotation_reload(&ctx);
+        assert!(app.rotation_save.is_none() && !app.allow_close);
+        assert_eq!(app.toast.unwrap().0, tr().rotation_reload_failed);
     }
 
     #[test]
