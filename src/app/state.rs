@@ -20,8 +20,12 @@ use crate::viewer::texture::{AnimTexture, StillTextures};
 impl App {
     /// 打开一个文件（命令行、拖入、Ctrl+O、粘贴的文件）
     pub(crate) fn open_path(&mut self, path: PathBuf, ctx: &egui::Context) {
-        if self.needs_rotation_prompt() {
-            self.dialog = Some(Dialog::SaveRotation { after: After::Open(path) });
+        self.open_with_tool(path, None, ctx);
+    }
+
+    pub(super) fn open_with_tool(&mut self, path: PathBuf, tool: Option<super::edit::Tool>, ctx: &egui::Context) {
+        self.rename = None;
+        if self.defer_for_rotation(After::Open(path.clone(), tool)) {
             return;
         }
         let same_dir = self.folder.current().and_then(|c| c.parent()) == path.parent() && !self.folder.scanning();
@@ -37,10 +41,18 @@ impl App {
             _ => self.folder = Folder::open(&path, order, Some(ctx.clone())),
         }
         self.show_current();
+        self.pending_edit = tool;
     }
 
     /// 显示 folder 的当前项；解码完成前继续显示旧图
     pub(crate) fn show_current(&mut self) {
+        // 外部打开、拖入、文件夹重扫都可能换图，旧文件的确认框不能跟到新图上。
+        if matches!(self.dialog, Some(Dialog::Delete { .. } | Dialog::SaveRotation { .. })) {
+            self.dialog = None;
+        }
+        self.rename = None;
+        self.pending_edit = None;
+        self.pending_action = None;
         self.paste_epoch += 1;
         self.reduced.reset();
         self.thumbnails.set_allowed(false);
@@ -56,7 +68,6 @@ impl App {
         self.sharp_svg.reset();
         self.full_requested = false;
         self.settle_since = None;
-        self.pending_action = None;
         self.loader.request(&path);
         self.sync_current();
         self.loader.preload(&self.folder.neighbors(self.settings.preload as usize));
@@ -179,8 +190,7 @@ impl App {
 
     /// 上一张 / 下一张；到头、循环、只有一张时在画布左下角提示
     pub(crate) fn navigate(&mut self, delta: isize) -> Nav {
-        if self.needs_rotation_prompt() {
-            self.dialog = Some(Dialog::SaveRotation { after: After::Step(delta) });
+        if self.defer_for_rotation(After::Step(delta)) {
             return Nav::Stopped;
         }
         let t = tr();
@@ -201,18 +211,15 @@ impl App {
                 return Nav::Stopped;
             }
         };
-        self.pending_edit = None;
         self.show_current();
         nav
     }
 
     pub(crate) fn go(&mut self, index: usize) {
-        if self.needs_rotation_prompt() {
-            self.dialog = Some(Dialog::SaveRotation { after: After::Go(index) });
+        if self.defer_for_rotation(After::Go(index)) {
             return;
         }
         if index != self.folder.index && index < self.folder.len() {
-            self.pending_edit = None;
             self.folder.go(index);
             self.show_current();
         }
@@ -226,7 +233,8 @@ impl App {
                 self.navigate(d);
             }
             After::Go(i) => self.go(i),
-            After::Open(p) => self.open_path(p, ctx),
+            After::Open(p, tool) => self.open_with_tool(p, tool, ctx),
+            After::Paste(image) => self.show_pasted(*image),
             After::Close => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -236,12 +244,13 @@ impl App {
 
     pub(crate) fn poll_loader(&mut self, ctx: &egui::Context) {
         // 编辑期间保持文件夹游标与文档绑定。退出后再合并扫描结果，此时保存可能已重建原文件。
-        if self.editor.is_none() {
+        if self.editor.is_none() && self.rotation_save.is_none() {
             self.poll_folder(ctx);
         }
         self.loader.poll();
         // 结果也可能是 request / preload 时收进缓存的，所以每帧直接看缓存
         self.sync_current();
+        self.finish_rotation_reload(ctx);
         // 换回缩略图时界面放掉了原图，再让下一张预读开始（不然两张大图的像素会同时在内存里）
         self.loader.wake();
     }
@@ -294,6 +303,9 @@ impl App {
 
     /// 监听当前文件夹：列表变化时重新扫描；图片被外部修改后丢掉缓存，当前图重新载入
     pub(crate) fn poll_watch(&mut self, ctx: &egui::Context) {
+        if self.rotation_save.is_some() {
+            return;
+        }
         let dir = self.cur.as_ref().filter(|c| !c.clipboard).and_then(|_| self.folder.dir()).map(PathBuf::from);
         if dir != self.watch_dir {
             self.thumbnails.clear();
@@ -339,7 +351,7 @@ impl App {
     /// 尺寸不同时放在中间）；正「适应窗口」着的照样适应新图
     fn begin_show(&mut self, shown: Shown) {
         self.info = None;
-        self.view.xf = Default::default();
+        self.view.xf = self.rotation_save.as_ref().map_or_else(Default::default, |save| save.remaining(self.view.xf));
         self.play = None;
         let before = self.shown.replace(shown);
         let same = before.is_some_and(|b| (b.width, b.height) == (shown.width, shown.height));
@@ -419,14 +431,20 @@ impl App {
         }
     }
 
+    pub(super) fn paste_or_prompt(&mut self, image: Box<Decoded>) {
+        if self.needs_rotation_prompt() {
+            self.dialog = Some(Dialog::SaveRotation { after: After::Paste(image) });
+        } else {
+            self.show_pasted(*image);
+        }
+    }
+
     /// 粘贴的图片（没有源文件）
     pub(crate) fn show_pasted(&mut self, d: Decoded) {
         self.reduced.reset();
-        if self.needs_rotation_prompt() {
-            self.view.xf = Default::default();
-        }
         self.paste_epoch += 1;
         self.paste_seq += 1;
+        self.pending_edit = None;
         self.folder = Folder::empty();
         self.loader.release();
         let path = PathBuf::from(format!("clipboard-{}.png", self.paste_seq));

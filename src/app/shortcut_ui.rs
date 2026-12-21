@@ -1,12 +1,13 @@
 //! 快捷键设置在独立窗口和内嵌设置中共用。
 use crate::i18n::{fill, tr};
-use crate::shortcuts::{Action, Conflict, Mode, Shortcuts, event_key};
+use crate::shortcuts::{Action, Chord, Conflict, Mode, Shortcuts, event_key};
 use crate::ui::theme;
 
 #[derive(Default)]
 pub(super) struct ShortcutUi {
     mode: Mode,
     listening: Option<Action>,
+    mouse_down: Option<(egui::PointerButton, Chord)>,
     error: Option<(Action, Conflict)>,
 }
 
@@ -17,6 +18,7 @@ impl ShortcutUi {
 
     pub(super) fn cancel(&mut self) {
         self.listening = None;
+        self.mouse_down = None;
         self.error = None;
     }
 
@@ -26,7 +28,16 @@ impl ShortcutUi {
             let mut pressed = None;
             i.events.retain(|event| {
                 if !matches!(event, egui::Event::Key { repeat: true, .. }) {
-                    pressed = pressed.or_else(|| event_key(event, i.modifiers));
+                    pressed = pressed.or_else(|| match *event {
+                        egui::Event::PointerButton { button, modifiers, pressed: true, .. } => {
+                            self.mouse_down = Some((button, Chord::pointer(button, modifiers)));
+                            None
+                        }
+                        egui::Event::PointerButton { button, pressed: false, .. } => {
+                            self.mouse_down.take_if(|(down, _)| *down == button).map(|(_, key)| key)
+                        }
+                        _ => event_key(event, i.modifiers),
+                    });
                 }
                 !matches!(
                     event,
@@ -76,7 +87,7 @@ impl ShortcutUi {
                     let text = if listening {
                         t.keys_record.to_owned()
                     } else {
-                        keys.iter().map(|k| k.label()).collect::<Vec<_>>().join(" / ")
+                        keys.iter().copied().chain(shortcuts.side_alias(action)).map(|k| k.label()).collect::<Vec<_>>().join(" / ")
                     };
                     ui.label(action.label());
                     if ui
@@ -140,7 +151,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| {
+            crate::ui::test_frame(&ctx, input, |ui| {
                 editor.capture(ui.ctx(), shortcuts);
                 editor.show(ui, shortcuts);
             })
@@ -197,5 +208,30 @@ mod tests {
         frame(&mut editor, &mut shortcuts, key(Key::J, Modifiers::COMMAND | Modifiers::SHIFT));
         assert!(!editor.recording());
         assert!(shortcuts.view(Action::Previous).ends_with("Shift+J"));
+    }
+
+    #[test]
+    fn records_mouse_buttons_and_modifiers_without_losing_keyboard_bindings() {
+        let ctx = egui::Context::default();
+        let mut shortcuts = Shortcuts::default();
+        shortcuts.assign(Mode::View, Action::ToggleWheel, Some(Chord::plain(Key::J))).unwrap();
+        let pos = pos2(50.0, 50.0);
+        for button in [PointerButton::Primary, PointerButton::Secondary, PointerButton::Middle, PointerButton::Extra1, PointerButton::Extra2] {
+            for modifiers in [Modifiers::NONE, Modifiers::SHIFT | Modifiers::COMMAND] {
+                let mut editor = ShortcutUi { listening: Some(Action::Info), ..Default::default() };
+                for pressed in [true, false] {
+                    let modifiers = if pressed { modifiers } else { Modifiers::NONE };
+                    let events = vec![Event::PointerButton { pos, button, modifiers, pressed }];
+                    crate::ui::test_frame(&ctx, RawInput { events, ..Default::default() }, |ui| editor.capture(ui.ctx(), &mut shortcuts));
+                }
+                assert!(!editor.recording() && editor.error.is_none());
+                let settings = crate::settings::Settings { shortcuts: shortcuts.clone(), ..Default::default() };
+                let (loaded, dropped) = crate::settings::Settings::parse(&serde_json::to_string(&settings).unwrap()).unwrap();
+                assert!(dropped.is_empty());
+                assert_eq!(loaded.shortcuts.mouse_binding(Mode::View, button, modifiers), Some(Action::Info));
+                assert_eq!(loaded.shortcuts.view(Action::ToggleWheel), "J");
+                assert_eq!(loaded.shortcuts.mouse_binding(Mode::Edit, button, modifiers), None);
+            }
+        }
     }
 }

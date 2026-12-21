@@ -65,6 +65,8 @@ pub struct Painter {
     vb: Option<(ID3D11Buffer, usize)>,
     ib: Option<(ID3D11Buffer, usize)>,
     textures: HashMap<TextureId, Texture>,
+    /// 量布局、最小化时可能不绘制，保留这些帧的字体和图片更新，直到实际提交。
+    pending: TexturesDelta,
     /// 只在一帧内复用同宽的上传缓冲区，提交完立即放掉。
     upload_buffer: Option<(u32, ID3D11Texture2D)>,
     samplers: HashMap<TextureOptions, ID3D11SamplerState>,
@@ -82,6 +84,8 @@ fn fail(what: &str) -> windows::core::Error {
 
 impl Drop for Painter {
     fn drop(&mut self) {
+        // 窗口在最小化期间关闭时，积攒的更新无需再上传。
+        self.pending.clear();
         // 子窗口关闭后共享上下文仍在，解除它对最后一帧的资源引用。下次 draw 会完整绑定状态。
         unsafe {
             self.ctx.ClearState();
@@ -227,6 +231,7 @@ impl Painter {
             vb: None,
             ib: None,
             textures: HashMap::new(),
+            pending: TexturesDelta::default(),
             upload_buffer: None,
             samplers: HashMap::new(),
             adapter: format!("{name}, feature level {level_name}"),
@@ -260,20 +265,24 @@ impl Painter {
         self.create_rtv().map_err(lost)
     }
 
+    pub fn queue_textures(&mut self, delta: TexturesDelta) {
+        self.pending.append(delta);
+    }
+
     /// 画一帧并显示。screenshot = 显示前把画面读回来（开发脚本截图用）
-    pub fn paint(&mut self, clear: [f32; 4], ppp: f32, prims: &[ClippedPrimitive], delta: &TexturesDelta, screenshot: bool) -> Result<Option<ColorImage>, Lost> {
-        for (id, deltas) in &delta.set {
+    pub fn paint(&mut self, clear: [f32; 4], ppp: f32, prims: &[ClippedPrimitive], screenshot: bool) -> Result<Option<ColorImage>, Lost> {
+        for (id, deltas) in std::mem::take(&mut self.pending.set) {
             for d in deltas {
-                self.set_texture(*id, d);
+                self.set_texture(id, &d);
             }
         }
         self.upload_buffer = None;
         self.draw(clear, ppp, prims).map_err(lost)?;
         let shot = if screenshot { self.capture().map_err(lost)? } else { None };
         let hr = unsafe { self.swap.Present(1, DXGI_PRESENT(0)) };
-        if !delta.free.is_empty() {
-            for id in &delta.free {
-                self.textures.remove(id);
+        if !self.pending.free.is_empty() {
+            for id in self.pending.free.drain() {
+                self.textures.remove(&id);
             }
             // D3D11 推迟销毁：还绑着的、或没 Flush 过的资源不会放掉。放了大图后往往就静止不画了，这里解绑并 Flush
             unsafe {
@@ -798,7 +807,8 @@ mod tests {
             if upload {
                 delta.set.entry(id).or_default().push(ImageDelta::full(ColorImage::filled([1, 1], color), TextureOptions::NEAREST));
             }
-            let shot = p.paint([0.0; 4], 1.0, &prims, &delta, true).unwrap().unwrap();
+            p.queue_textures(delta);
+            let shot = p.paint([0.0; 4], 1.0, &prims, true).unwrap().unwrap();
             assert_eq!(shot[(8, 8)], color);
         };
         check(&mut parent, Color32::RED, true);
@@ -861,7 +871,8 @@ mod tests {
         let mut mesh = egui::epaint::Mesh::with_texture(id);
         mesh.add_rect_with_uv(Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(48.0, 64.0)), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_rgb(128, 128, 128));
         let prims = [ClippedPrimitive { clip_rect: Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(64.0, 48.0)), primitive: Primitive::Mesh(mesh) }];
-        let shot = painter.paint([0.2, 0.4, 0.6, 1.0], 1.0, &prims, &delta, true).unwrap().unwrap();
+        painter.queue_textures(delta);
+        let shot = painter.paint([0.2, 0.4, 0.6, 1.0], 1.0, &prims, true).unwrap().unwrap();
         drop(painter);
         unsafe { DestroyWindow(hwnd) }.unwrap();
 
@@ -986,10 +997,10 @@ mod tests {
             crate::platform::windows::WindowFrame::Transparent.apply(front_hwnd.0 as isize);
             let gray = [0.5, 0.5, 0.5, 1.0];
             for (step, clear, color) in [(1, [0.0; 4], Color32::GREEN), (2, [0.0; 4], Color32::BLUE), (3, gray, Color32::YELLOW), (4, [0.0; 4], Color32::RED)] {
-                back.paint([1.0, 0.0, 1.0, 1.0], 1.0, &[], &TexturesDelta::default(), false).unwrap();
-                let (mut delta, prims) = square(s, color);
-                front.paint(clear, 1.0, &prims, &delta, false).unwrap();
-                delta.clear();
+                back.paint([1.0, 0.0, 1.0, 1.0], 1.0, &[], false).unwrap();
+                let (delta, prims) = square(s, color);
+                front.queue_textures(delta);
+                front.paint(clear, 1.0, &prims, false).unwrap();
                 settle();
                 let (outside, corner, center) = read();
                 let want_corner = if clear[3] == 0.0 { [255, 0, 255] } else { [128, 128, 128] };
@@ -1051,10 +1062,10 @@ mod tests {
                 (std::slice::from_ref(&left_half), Color32::GREEN, true, false),
             ];
             for (step, (region, color, left_in, right_in)) in steps.into_iter().enumerate() {
-                back.paint([1.0, 0.0, 1.0, 1.0], 1.0, &[], &TexturesDelta::default(), false).unwrap();
-                let (mut delta, prims) = square(s, color);
-                front.paint([0.0; 4], 1.0, &prims, &delta, false).unwrap();
-                delta.clear();
+                back.paint([1.0, 0.0, 1.0, 1.0], 1.0, &[], false).unwrap();
+                let (delta, prims) = square(s, color);
+                front.queue_textures(delta);
+                front.paint([0.0; 4], 1.0, &prims, false).unwrap();
                 crate::platform::windows::set_window_region(front_hwnd.0 as isize, region);
                 settle();
                 let want = [color.r(), color.g(), color.b()];

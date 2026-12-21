@@ -240,6 +240,10 @@ impl Folder {
         if self.index >= self.files.len() {
             self.index = self.files.len().saturating_sub(1);
         }
+        // 空列表没有目录可供重新扫描，删除前读到的旧结果也不能再合并进来。
+        if self.files.is_empty() {
+            self.scan = None;
+        }
     }
 
     /// 预读顺序：下一张、上一张、下两张……
@@ -419,6 +423,17 @@ mod tests {
         let mut g = folder(1, 0);
         g.remove_current();
         assert!(g.is_empty() && g.current().is_none());
+    }
+
+    #[test]
+    fn deleting_the_last_known_file_invalidates_a_stale_scan() {
+        let mut f = folder(1, 0);
+        let (tx, rx) = channel();
+        f.scan = Some((rx, true));
+        tx.send(scanned(&["0.png"], false, false)).unwrap();
+        f.remove_current();
+        f.poll();
+        assert!(f.is_empty());
     }
 
     #[test]

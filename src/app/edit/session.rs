@@ -12,6 +12,13 @@ use crate::ui::theme;
 impl App {
     /// 进入编辑（E）或直接进入打码（M）；已经在编辑时只换工具
     pub(crate) fn enter_edit(&mut self, tool: Tool) {
+        if self.deleting_current() {
+            return;
+        }
+        if self.rotation_save.is_some() {
+            self.pending_edit = Some(tool);
+            return;
+        }
         if self.editor.is_some() {
             self.with_editor(|app, ed| app.switch_tool(ed, tool));
             return;
@@ -119,8 +126,8 @@ impl App {
         egui::Panel::bottom("edit-status").exact_size(28.0).resizable(false).frame(bar).show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.edit_status(ui, &mut ed));
         });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.edit_canvas(ui, &mut ed));
-        self.edit_keys(&ctx, &mut ed);
+        let mouse_action = egui::CentralPanel::no_frame().show(ui, |ui| self.edit_canvas(ui, &mut ed)).inner;
+        self.edit_keys(&ctx, &mut ed, mouse_action);
         self.edit_dialogs(&ctx, &mut ed);
         self.finish_edit_frame(ed);
     }
@@ -152,7 +159,8 @@ impl App {
                 self.navigate(d);
             }
             After::Go(i) => self.go(i),
-            After::Open(p) => self.open_path(p, &self.ctx.clone()),
+            After::Open(p, tool) => self.open_with_tool(p, tool, &self.ctx.clone()),
+            After::Paste(image) => self.paste_or_prompt(image),
             // 进入编辑前旋转过、又没保存：先问要不要保存旋转
             After::Close if self.needs_rotation_prompt() => self.dialog = Some(Dialog::SaveRotation { after: After::Close }),
             After::Close => {
@@ -191,7 +199,7 @@ mod tests {
     /// 编辑模式的一帧；`menu` 时最后再画一个开着的菜单（像工具栏上的旋转、颜色菜单）。返回这一帧过后是不是在画
     fn pass(app: &mut App, ctx: &egui::Context, events: Vec<Event>, menu: bool) -> bool {
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))), events, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        crate::ui::test_frame(ctx, input, |ui| {
             app.edit_frame(ui);
             if menu {
                 egui::Popup::new(egui::Id::new("menu"), ui.ctx().clone(), pos2(20.0, 60.0), egui::LayerId::background()).open_memory(None).show(|ui| ui.label("…"));
@@ -391,6 +399,70 @@ mod tests {
         assert!(result.info.has_alpha && result.info.translucent);
         assert_eq!((result.info.width, result.info.height), (601, 177));
         assert!(result.bytes() > edited.len());
+    }
+
+    #[test]
+    fn busy_editor_defers_the_latest_remote_open_with_its_tool() {
+        use super::super::CopyThen;
+        use crate::app::Notice;
+        use std::path::Path;
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, sort_explorer: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(8, 6), "PNG"));
+        app.enter_edit(Tool::Select);
+        app.editor.as_mut().unwrap().copying = Some(CopyThen::Stay);
+        for (name, mosaic) in [("first.png", false), ("last.png", true)] {
+            app.tx.send(Notice::Remote(crate::single::request(Path::new(name), !mosaic, mosaic))).unwrap();
+            app.poll_notices(&ctx);
+            assert!(app.editor.as_ref().unwrap().busy());
+            assert!(app.pending_edit.is_none());
+        }
+        app.tx.send(Notice::EditCopied(Ok(()))).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.editor.is_none());
+        assert_eq!(app.cur.as_ref().unwrap().path, Path::new("last.png"));
+        assert_eq!(app.pending_edit, Some(Tool::Redact));
+    }
+
+    #[test]
+    fn editor_context_menu_reopens_at_each_right_click() {
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(400, 300), "PNG"));
+        app.enter_edit(Tool::Select);
+        for x in [100.0, 850.0, 150.0, 800.0] {
+            let pos = pos2(x, 260.0);
+            pass(&mut app, &ctx, vec![Event::PointerMoved(pos)], false);
+            for pressed in [true, false] {
+                pass(&mut app, &ctx, vec![Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }], false);
+            }
+            pass(&mut app, &ctx, Vec::new(), false);
+            assert!(egui::Popup::is_any_open(&ctx), "menu at {pos:?}");
+        }
+    }
+
+    #[test]
+    fn bound_mouse_clicks_do_not_draw_or_open_an_editor_menu() {
+        use crate::shortcuts::{Action, Chord, Mode};
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.show_pasted(crate::decode::from_rgba(RgbaImage::new(400, 300), "PNG"));
+        app.enter_edit(Tool::Pencil);
+        let pos = pos2(500.0, 400.0);
+        for (button, action, tool) in [(PointerButton::Primary, Action::Select, Tool::Select), (PointerButton::Secondary, Action::Brush, Tool::Brush), (PointerButton::Extra1, Action::Pencil, Tool::Pencil)] {
+            app.settings.shortcuts.assign(Mode::Edit, action, Some(Chord::mouse(button))).unwrap();
+            pass(&mut app, &ctx, vec![Event::PointerMoved(pos)], false);
+            for pressed in [true, false] {
+                assert!(!pass(&mut app, &ctx, vec![Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE }], false));
+            }
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(ed.tool, tool);
+            assert!(!ed.doc.modified());
+            assert!(!egui::Popup::is_any_open(&ctx));
+        }
     }
 
     #[test]

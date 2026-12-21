@@ -257,14 +257,20 @@ impl App {
 
     /// 左边分类、右边内容（可滚动），w × h 点
     fn settings_body(&mut self, ui: &mut Ui, page: &mut Page, w: f32, h: f32) {
+        let recording = self.shortcut_ui.recording();
         if *page == Page::Keys {
             self.shortcut_ui.capture(ui.ctx(), &mut self.settings.shortcuts);
         } else {
             self.shortcut_ui.cancel();
         }
         ui.scope(|ui| {
+            // 录入鼠标左键时，不能同时点击下方的重置、换页或另一个快捷键。
             if self.settings_color.is_some() {
                 ui.disable();
+            } else if recording && ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released()) {
+                let opacity = ui.opacity();
+                ui.disable();
+                ui.set_opacity(opacity);
             }
             self.settings_columns(ui, page, w, h);
         });
@@ -397,9 +403,11 @@ impl App {
                     self.settings_color = Some(ColorTarget::Background);
                 }
                 row(ui, t.s_wheel, |ui| choose(ui, &mut s.wheel, &[(WheelAction::Zoom, t.s_wheel_zoom), (WheelAction::Navigate, t.s_wheel_nav)]));
-                ui.label(RichText::new(t.s_wheel_hint).size(12.0).color(theme::palette(ui.ctx()).text_weak));
+                let switch = s.shortcuts.view(crate::shortcuts::Action::ToggleWheel);
+                ui.label(RichText::new(crate::i18n::fill(t.s_wheel_hint, &[&switch])).size(12.0).color(theme::palette(ui.ctx()).text_weak));
                 widgets::checkbox(ui, &mut s.reverse_zoom, t.s_reverse_zoom);
                 widgets::checkbox(ui, &mut s.reverse_navigation, t.s_reverse_navigation);
+                widgets::checkbox(ui, &mut s.reverse_thumbnail_scroll, t.s_reverse_thumbnail_scroll);
                 row(ui, t.s_flip_interval, |ui| number(ui, &mut s.flip_interval_ms, 100.0..=2000.0));
                 sort_rows(ui, s);
                 row(ui, t.s_preload, |ui| number(ui, &mut s.preload, 0.0..=3.0));
@@ -571,6 +579,42 @@ mod tests {
     use egui::{Event, Pos2, RawInput, Rect, accesskit::Role, pos2, vec2};
 
     #[test]
+    fn recording_left_click_over_reset_only_changes_the_selected_shortcut() {
+        use crate::shortcuts::{Action, Mode};
+        use egui::{Modifiers, PointerButton};
+
+        let ctx = egui::Context::default();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let loader = crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20);
+        let mut app = App::new(settings, loader, Default::default(), &ctx);
+        let mut page = Page::Keys;
+        let mut frame = |app: &mut App, events| {
+            let size = vec2(780.0, 460.0);
+            let input = RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            crate::ui::test_frame(&ctx, input, |ui| app.settings_body(ui, &mut page, size.x, size.y))
+        };
+        for _ in 0..4 { frame(&mut app, vec![]); }
+        let mut click = |app: &mut App, label: &str| {
+            let output = frame(app, vec![]);
+            let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() / 2.0),
+                _ => None,
+            }).unwrap_or_else(|| panic!("missing button {label}"));
+            frame(app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(app, vec![Event::PointerButton { pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE }]);
+            }
+        };
+        click(&mut app, tr().mouse_middle);
+        assert!(app.shortcut_ui.recording());
+        click(&mut app, tr().keys_reset_all);
+        assert!(!app.shortcut_ui.recording());
+        assert_eq!(app.settings.shortcuts.mouse_binding(Mode::View, PointerButton::Primary, Modifiers::NONE), Some(Action::ToggleWheel));
+        click(&mut app, tr().keys_reset_all);
+        assert_eq!(app.settings.shortcuts, Default::default());
+    }
+
+    #[test]
     fn changing_order_while_scanning_replaces_the_pending_result() {
         use std::time::{Duration, Instant};
         let ctx = egui::Context::default();
@@ -639,7 +683,7 @@ mod tests {
                 if single == before.single_instance && thumbnails == before.thumbnail_strip {
                     assert_eq!(app.toast, previous_toast, "unrelated edits must not repeat the reminder");
                 }
-                let render = |app: &mut App| ctx.run_ui(RawInput {
+                let render = |app: &mut App| crate::ui::test_frame(&ctx, RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 1200.0))), ..Default::default()
                 }, |ui| app.settings_page_ui(ui, page));
                 render(&mut app);
@@ -664,7 +708,7 @@ mod tests {
             time += 0.05;
             let size = vec2(780.0, 360.0);
             let input = RawInput { events, time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
-            ctx.run_ui(input, |ui| app.settings_body(ui, &mut page, size.x, size.y))
+            crate::ui::test_frame(&ctx, input, |ui| app.settings_body(ui, &mut page, size.x, size.y))
         };
         let button = |pos, pressed| Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
         let label_y = |out: &egui::FullOutput| out.shapes.iter().find_map(|shape| match &shape.shape {
@@ -712,7 +756,7 @@ mod tests {
         let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(520.0, 360.0));
         let frame = |app: &mut App, events| {
-            ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.settings_body(ui, &mut Page::View, screen.width(), screen.height()))
+            crate::ui::test_frame(&ctx, RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| app.settings_body(ui, &mut Page::View, screen.width(), screen.height()))
         };
         for _ in 0..4 { frame(&mut app, vec![]); }
         let before = frame(&mut app, vec![]);
@@ -745,7 +789,7 @@ mod tests {
             app.settings_color = Some(ColorTarget::Background);
             let screen = Rect::from_min_size(Pos2::ZERO, size);
             for _ in 0..4 {
-                let _ = ctx.run_ui(RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.settings_body(ui, &mut Page::View, size.x, size.y));
+                crate::ui::test_frame(&ctx, RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.settings_body(ui, &mut Page::View, size.x, size.y));
             }
             let picker = ctx.memory(|memory| memory.area_rect(egui::Id::new("settings-color-picker"))).unwrap();
             assert!(screen.expand(1.0).contains_rect(picker) && picker.width() < 320.0, "screen {screen:?}, picker {picker:?}");
@@ -763,7 +807,7 @@ mod tests {
             app.settings_color = Some(ColorTarget::Background);
             let render = |app: &mut App, events| {
                 let input = RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 460.0))), ..Default::default() };
-                let _ = ctx.run_ui(input, |ui| {
+                crate::ui::test_frame(&ctx, input, |ui| {
                     #[cfg(windows)]
                     if !embedded {
                         assert!(!app.settings_window_ui(ui.ctx()));

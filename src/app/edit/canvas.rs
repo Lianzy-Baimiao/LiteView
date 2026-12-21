@@ -78,7 +78,7 @@ impl App {
         })
     }
 
-    pub(crate) fn edit_canvas(&mut self, ui: &mut egui::Ui, ed: &mut Editor) {
+    pub(crate) fn edit_canvas(&mut self, ui: &mut egui::Ui, ed: &mut Editor) -> Option<Action> {
         let ctx = ui.ctx().clone();
         let p = theme::palette(&ctx);
         let rect = ui.max_rect();
@@ -102,16 +102,27 @@ impl App {
         ed.tex.paint(&ctx, &painter, &ed.doc.image, img_rect, self.view.zoom, nearest, settled, angle);
         let resp = ui.interact(rect, ui.id().with("edit-canvas"), Sense::click_and_drag());
         self.edit_wheel(&ctx, &resp, size);
-        self.edit_pointer(&ctx, &resp, ed);
+        let allow_shortcuts = !ed.popup_was_open && !ed.busy() && !self.modal_open() && !ctx.egui_wants_keyboard_input() && ed.text.is_none();
+        let action = if allow_shortcuts && ed.drag.is_none() {
+            self.settings.shortcuts.mouse_action(crate::shortcuts::Mode::Edit, &resp)
+        } else {
+            None
+        };
+        self.edit_pointer(&ctx, &resp, ed, allow_shortcuts);
         self.edit_overlay(&ctx, ui.painter(), ed);
         self.crop_overlay(ui.painter(), ed);
         self.edit_cursor(&ctx, &resp, ed);
-        if !ed.busy() && matches!(ed.tool, Tool::Select | Tool::Redact) && ed.drag.is_none() {
-            resp.context_menu(|ui| self.edit_menu(ui, ed));
+        if action.is_none() && !ed.busy() && matches!(ed.tool, Tool::Select | Tool::Redact) && ed.drag.is_none() {
+            let mut popup = egui::Popup::context_menu(&resp);
+            if resp.secondary_clicked() {
+                popup = popup.close_behavior(egui::PopupCloseBehavior::IgnoreClicks);
+            }
+            popup.show(|ui| self.edit_menu(ui, ed));
         }
         if !self.first_paint_logged {
             self.first_paint_logged = true;
         }
+        action
     }
 
     /// 滚轮缩放（编辑时滚轮总是缩放）

@@ -42,6 +42,8 @@ pub(crate) enum Notice {
     Appearance(u64, crate::settings::Appearance),
     Paste(u64, Paste),
     Saved(PathBuf, Option<FileStamp>),
+    RotationSaved(Result<Option<FileStamp>, String>),
+    Deleted { forever: bool, result: Result<(), String> },
     /// 另一个实例发来的「打开这个文件」
     Remote(crate::single::Request),
     /// 编辑模式：保存完成
@@ -83,11 +85,11 @@ pub(crate) struct Shown {
 }
 
 /// 弹出确认框后继续做的事
-#[derive(Clone, Debug)]
 pub(crate) enum After {
     Step(isize),
     Go(usize),
-    Open(PathBuf),
+    Open(PathBuf, Option<edit::Tool>),
+    Paste(Box<crate::decode::Decoded>),
     Close,
 }
 
@@ -237,6 +239,10 @@ pub struct App {
     pub(crate) editor: Option<Box<edit::Editor>>,
     /// 图片载入后进入编辑（`--edit`、`--mosaic`、资源管理器右键）
     pub(crate) pending_edit: Option<edit::Tool>,
+    /// 正在保存或有编辑对话框时，等当前操作结束再处理最近一次外部打开请求。
+    pending_open: Option<crate::single::Request>,
+    rotation_save: Option<actions::RotationSave>,
+    deleting: Option<PathBuf>,
     /// 新图片载入：窗口适应图片大小（设置里开了时）
     pub(crate) pending_window_fit: bool,
     /// 缩放比例输入框里的文字
@@ -560,6 +566,9 @@ impl App {
             self_saved: Vec::new(),
             editor: None,
             pending_edit: None,
+            pending_open: None,
+            rotation_save: None,
+            deleting: None,
             pending_window_fit: false,
             zoom_text: String::new(),
             zoom_focus: false,
@@ -574,9 +583,8 @@ impl App {
             #[cfg(windows)]
             hwnd: None,
         };
-        app.pending_edit = edit_tool(args.edit, args.mosaic);
         if let Some(p) = args.path {
-            app.open_path(p, ctx);
+            app.open_with_tool(p, edit_tool(args.edit, args.mosaic), ctx);
         }
         // 首次启动询问一次是否设为默认看图软件
         #[cfg(windows)]
@@ -638,12 +646,12 @@ impl App {
                     }
                 }
                 Notice::Paste(epoch, paste) => {
-                    if epoch != self.paste_epoch || self.modal_open() {
+                    if epoch != self.paste_epoch || self.modal_open() || self.rotation_save.is_some() {
                         continue;
                     }
                     match paste {
                         Paste::File(path) => self.open_path(path, ctx),
-                        Paste::Image(image) => self.show_pasted(*image),
+                        Paste::Image(image) => self.paste_or_prompt(image),
                         Paste::Selection(image) => self.with_editor(|app, ed| {
                             if !ed.busy() && ed.resize.is_none() && ed.save_options.is_none() {
                                 app.edit_paste_image(ed, image);
@@ -655,26 +663,36 @@ impl App {
                 Notice::Remote(r) => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    self.pending_edit = edit_tool(r.edit, r.mosaic);
-                    if self.editor.is_some() {
-                        // 编辑中：先离开编辑（有修改时询问），再打开
-                        self.with_editor(|app, ed| app.edit_request_exit(ed, Some(After::Open(r.path))));
-                    } else {
-                        self.open_path(r.path, ctx);
-                    }
+                    self.pending_open = Some(r);
                 }
                 Notice::EditSaved(done) => self.with_editor(|app, ed| app.edit_saved(ed, *done)),
                 Notice::EditCopied(result) => self.with_editor(|app, ed| app.edit_copied(ed, result)),
+                Notice::RotationSaved(result) => self.rotation_saved(result),
+                Notice::Deleted { forever, result } => self.delete_finished(forever, result),
                 Notice::Saved(p, stamp) => {
                     self.thumbnails.invalidate(&p);
                     self.loader.forget(&p);
                     self.remember_save(&p, stamp);
                     self.show_toast(crate::i18n::tr().saved.to_owned());
                     // 保存的是正在看的图：重新载入（旋转已写进文件，载入后显示方向复位）
-                    if self.cur.as_ref().is_some_and(|c| c.path == p) {
+                    if self.rotation_save.is_none() && self.cur.as_ref().is_some_and(|c| c.path == p) {
                         self.reload_current();
                     }
                 }
+            }
+        }
+        if self.pending_open.is_none() || self.rotation_save.is_some() || self.printing() || self.settings_modal()
+            || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Delete { .. }))
+            || self.editor.as_ref().is_some_and(|ed| ed.busy() || ed.resize.is_some() || ed.save_options.is_some())
+        {
+            return;
+        }
+        if let Some(r) = self.pending_open.take() {
+            let tool = edit_tool(r.edit, r.mosaic);
+            if self.editor.is_some() {
+                self.with_editor(|app, ed| app.edit_request_exit(ed, Some(After::Open(r.path, tool))));
+            } else {
+                self.open_with_tool(r.path, tool, ctx);
             }
         }
     }
@@ -688,7 +706,7 @@ impl App {
     /// `--edit` / `--mosaic`：图片载入后进入编辑；打不开就算了
     fn start_pending_edit(&mut self) {
         let Some(tool) = self.pending_edit else { return };
-        if self.editor.is_some() || self.dialog.is_some() {
+        if self.editor.is_some() || self.dialog.is_some() || self.rotation_save.is_some() {
             return;
         }
         match self.cur.as_ref().and_then(|c| c.loaded.as_ref()) {
@@ -924,9 +942,8 @@ impl App {
                 if self.dialog.is_none() {
                     self.with_editor(|app, ed| app.edit_request_exit(ed, Some(After::Close)));
                 }
-            } else if self.needs_rotation_prompt() {
+            } else if self.defer_for_rotation(After::Close) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.dialog = Some(Dialog::SaveRotation { after: After::Close });
             }
         }
         let load_state = match self.cur.as_ref().map(|c| (c.loaded.as_ref(), c.preview.is_some())) {
@@ -971,6 +988,44 @@ impl App {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn opening_another_file_dismisses_stale_file_operations() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { single_instance: false, ask_default_app: false, sort_explorer: false, ..Default::default() };
+        let mut app = super::App::new(settings, super::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.open_path("original.png".into(), &ctx);
+        app.request_delete(true);
+        assert!(matches!(app.dialog, Some(super::Dialog::Delete { .. })));
+        app.tx.send(super::Notice::Remote(crate::single::request(std::path::Path::new("second.png"), false, false))).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.cur.as_ref().unwrap().path, std::path::Path::new("second.png"));
+        app.start_rename();
+        assert!(app.rename.is_some());
+        app.tx.send(super::Notice::Remote(crate::single::request(std::path::Path::new("third.png"), true, false))).unwrap();
+        app.poll_notices(&ctx);
+        assert!(app.rename.is_none());
+        assert_eq!(app.pending_edit, Some(super::edit::Tool::Select));
+    }
+
+    #[test]
+    fn canceling_a_remote_open_cannot_start_edit_on_the_rotated_image() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { single_instance: false, ask_default_app: false, sort_explorer: false, ..Default::default() };
+        let mut app = super::App::new(settings, super::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.open_path("original.png".into(), &ctx);
+        let image = crate::decode::from_rgba(image::RgbaImage::new(8, 5), "PNG");
+        app.cur.as_mut().unwrap().loaded = Some(Ok(std::sync::Arc::new(image)));
+        app.view.xf.rotate(true);
+        app.tx.send(super::Notice::Remote(crate::single::request(std::path::Path::new("next.png"), false, true))).unwrap();
+        app.poll_notices(&ctx);
+        assert!(matches!(app.dialog, Some(super::Dialog::SaveRotation { .. })));
+        app.dialog = None;
+        app.start_pending_edit();
+        assert!(app.editor.is_none());
+        assert!(app.needs_rotation_prompt());
+    }
+
+    #[test]
     fn stale_appearance_cannot_override_newer_changes_or_an_open_settings_window() {
         use crate::settings::{Appearance, Settings, ThemeMode};
         let ctx = egui::Context::default();
@@ -996,8 +1051,8 @@ mod tests {
     /// 按下 key（带 Ctrl / Cmd）后再画一帧，返回 egui 的整体界面缩放
     fn zoom_after(ctx: &egui::Context, key: egui::Key) -> f32 {
         let press = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
-        let _ = ctx.run_ui(egui::RawInput { events: vec![press], ..Default::default() }, |_| {});
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        crate::ui::test_frame(ctx, egui::RawInput { events: vec![press], ..Default::default() }, |_| {});
+        crate::ui::test_frame(ctx, egui::RawInput::default(), |_| {});
         ctx.zoom_factor()
     }
 

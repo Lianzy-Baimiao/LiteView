@@ -42,7 +42,12 @@ impl App {
         // 每次打开都从第一项开始
         let fresh = open == Some(egui::containers::SetOpenCommand::Bool(true));
         let anchor = self.canvas.min + self.menu_at.unwrap_or_default();
-        let shown = egui::Popup::menu(resp).open_memory(open).at_position(anchor).show(|ui| {
+        let mut popup = egui::Popup::menu(resp).open_memory(open).at_position(anchor);
+        // 同一个菜单移到新位置时 egui 仍视作上帧的菜单，忽略本次打开它的右键。
+        if fresh {
+            popup = popup.close_behavior(egui::PopupCloseBehavior::IgnoreClicks);
+        }
+        let shown = popup.show(|ui| {
             // 滚动条单独占一列（默认的浮动滚动条压在文字和快捷键上），菜单跟着变宽
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             // 菜单第一次打开时 egui 按 400 高排版、之后一直用这个高度；按窗口能放下的高度排，内容矮时再缩回去
@@ -266,7 +271,6 @@ impl App {
         let Some(d) = self.dialog.take() else { return };
         use super::edit::SaveThen;
         match (d, choice) {
-            (Dialog::ExitEdit { .. }, Choice::Cancel) => self.pending_edit = None,
             (Dialog::Overwrite { .. }, Choice::Cancel) => self.with_editor(|_, ed| ed.after = None),
             (_, Choice::Cancel) => {}
             (Dialog::ExitEdit { after }, Choice::Primary) => self.with_editor(|app, ed| {
@@ -295,16 +299,7 @@ impl App {
                 }
                 self.do_delete(path, forever);
             }
-            (Dialog::SaveRotation { after }, Choice::Primary) => {
-                if matches!(after, super::After::Close) {
-                    if self.save_rotation_blocking() {
-                        self.resume(after, ctx);
-                    }
-                } else {
-                    self.save_rotation();
-                    self.resume(after, ctx);
-                }
-            }
+            (Dialog::SaveRotation { after }, Choice::Primary) => self.save_rotation(Some(after)),
             (Dialog::SaveRotation { after }, Choice::Secondary) => self.resume(after, ctx),
             #[cfg(windows)]
             (Dialog::AskDefault, Choice::Primary) => {
@@ -332,7 +327,7 @@ fn animation_menu_keeps_editing_disabled_and_both_copy_actions_available() {
     app.cur = Some(super::Current {
         path: "animated.webp".into(), loaded: Some(Ok(std::sync::Arc::new(image))), preview: None, since: std::time::Instant::now(), clipboard: false,
     });
-    let out = ctx.run_ui(Default::default(), |ui| app.menu_items(ui));
+    let out = crate::ui::test_frame(&ctx, Default::default(), |ui| app.menu_items(ui));
     let nodes = out.platform_output.accesskit_update.unwrap().nodes;
     let t = tr();
     for (label, disabled) in [(t.edit, true), (t.mosaic, true), (t.copy_animation, false), (t.copy_frame, false)] {

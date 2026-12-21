@@ -522,7 +522,7 @@ mod tests {
     /// 画一帧还没确认的文本框，返回文字排成几行
     fn rows(app: &mut App, ed: &mut Editor, ctx: &egui::Context) -> usize {
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        crate::ui::test_frame(ctx, input, |ui| {
             app.canvas = ui.max_rect();
             app.text_ui(ui.ctx(), ui.painter(), ed);
         });

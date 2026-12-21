@@ -130,7 +130,7 @@ mod parse_tests {
         assert!(defs.font_data.contains_key("system-0") && !defs.font_data.contains_key("system-1"));
         let ctx = egui::Context::default();
         ctx.set_fonts(defs);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        crate::ui::test_frame(&ctx, egui::RawInput::default(), |ui| {
             ui.label("打开图片");
         });
     }
@@ -146,7 +146,7 @@ mod tests {
         ctx.set_pixels_per_point(1.25);
         ctx.set_fonts(defs);
         let mut result = (0.0, 0.0);
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        crate::ui::test_frame(&ctx, egui::RawInput::default(), |ui| {
             result = ui.ctx().fonts_mut(|f| {
                 let galley = f.layout_no_wrap("打开图片 文件关联 常用格式 默认应用".into(), egui::FontId::proportional(14.0), egui::Color32::BLACK);
                 let atlas = f.image();

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -124,14 +125,21 @@ class ReleasedStartupTests(unittest.TestCase):
 
     def test_hardware_start_without_first_frame_falls_back_to_warp(self):
         # A previous launch began with hardware Direct3D 11 and never drew a frame (driver crash or hang).
+        self.check_hardware_fallback("fallback", pid=4294967292, started=1)
+
+    def test_clock_rollback_cannot_block_startup_forever(self):
+        # A live PID with a timestamp in the future must still reach the monotonic timeout.
+        self.check_hardware_fallback("clock-rollback", pid=os.getpid(), started=int(time.time()) + 3600)
+
+    def check_hardware_fallback(self, name, pid, started):
         version = tomllib.loads((Path(__file__).resolve().parents[1] / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-        seeded = {"version": version, "failed": [], "attempt": {"backend": "d3d11", "pid": 4294967292, "started": 1}, "last_failure": None}
-        result = startup.probe(self.binary, self.root / "fallback", "default", "png", 25, startup_state=seeded)
+        seeded = {"version": version, "failed": [], "attempt": {"backend": "d3d11", "pid": pid, "started": started}, "last_failure": None}
+        result = startup.probe(self.binary, self.root / name, "default", "png", 25, startup_state=seeded)
         self.assertTrue(result["passed"], result["errors"])
         self.assertTrue(result["sample_visible"])
-        log = (self.root / "fallback/app.log").read_text(encoding="utf-8")
+        log = (self.root / name / "app.log").read_text(encoding="utf-8")
         self.assertIn(WARP_IN_USE, log)
-        state = json.loads((self.root / "fallback/config/startup.json").read_text(encoding="utf-8"))
+        state = json.loads((self.root / name / "config/startup.json").read_text(encoding="utf-8"))
         self.assertEqual(state["failed"], ["d3d11"])
         self.assertIsNone(state["attempt"])
         # Shown in Settings > About so a user can screenshot it

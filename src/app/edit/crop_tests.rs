@@ -36,7 +36,7 @@ impl Harness {
 
     fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
         self.time += 0.05;
-        self.ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() }, |ui| self.app.edit_frame(ui))
+        crate::ui::test_frame(&self.ctx, RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.time), events, ..Default::default() }, |ui| self.app.edit_frame(ui))
     }
 
     fn ed(&self) -> &Editor { self.app.editor.as_ref().unwrap() }

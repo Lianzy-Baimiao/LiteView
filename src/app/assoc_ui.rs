@@ -206,7 +206,7 @@ mod tests {
                     let mut settings = Settings { assoc_exts: exts, ..Default::default() };
                     let mut state = State { defaults, only_pending, registered: true, confirm_remove: true, ..Default::default() };
                     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0))), ..Default::default() };
-                    let _ = ctx.run_ui(input, |ui| {
+                    crate::ui::test_frame(&ctx, input, |ui| {
                         assert!(content(ui, &mut settings, &mut state, t, packaged).is_none());
                         assert!(ui.min_rect().width() <= width + 1.0, "content width {} exceeds {width}", ui.min_rect().width());
                     });

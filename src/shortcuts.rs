@@ -1,6 +1,6 @@
 //! 快捷键定义、显示和按键识别共用同一份默认表。仅将用户修改的绑定写入设置。
 use crate::i18n::tr;
-use egui::{Event, Key, Modifiers};
+use egui::{Event, Key, Modifiers, PointerButton};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,10 +10,16 @@ pub(crate) enum Mode {
     Edit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trigger {
+    Keyboard(Key),
+    Mouse(PointerButton),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Chord {
     #[serde(with = "key_name")]
-    key: Key,
+    key: Trigger,
     command: bool,
     shift: bool,
     alt: bool,
@@ -22,11 +28,22 @@ pub(crate) struct Chord {
 impl Chord {
     pub(crate) const fn plain(key: Key) -> Self {
         Self {
-            key,
+            key: Trigger::Keyboard(key),
             command: false,
             shift: false,
             alt: false,
         }
+    }
+    pub(crate) const fn mouse(button: PointerButton) -> Self {
+        Self {
+            key: Trigger::Mouse(button),
+            command: false,
+            shift: false,
+            alt: false,
+        }
+    }
+    pub(crate) fn pointer(button: PointerButton, modifiers: Modifiers) -> Self {
+        Self::new(Trigger::Mouse(button), modifiers)
     }
     pub(crate) const fn ctrl(key: Key) -> Self {
         Self {
@@ -38,7 +55,7 @@ impl Chord {
         Self { shift: true, ..self }
     }
 
-    fn new(key: Key, modifiers: Modifiers) -> Self {
+    fn new(key: Trigger, modifiers: Modifiers) -> Self {
         Self {
             key,
             command: modifiers.command || (!cfg!(target_os = "macos") && modifiers.ctrl),
@@ -59,28 +76,34 @@ impl Chord {
             text.push_str("Shift+");
         }
         text.push_str(match self.key {
-            Key::ArrowLeft => "←",
-            Key::ArrowRight => "→",
-            Key::ArrowUp => "↑",
-            Key::ArrowDown => "↓",
-            Key::Minus => "-",
-            Key::Delete => "Del",
-            key => key.symbol_or_name(),
+            Trigger::Keyboard(Key::ArrowLeft) => "←",
+            Trigger::Keyboard(Key::ArrowRight) => "→",
+            Trigger::Keyboard(Key::ArrowUp) => "↑",
+            Trigger::Keyboard(Key::ArrowDown) => "↓",
+            Trigger::Keyboard(Key::Minus) => "-",
+            Trigger::Keyboard(Key::Delete) => "Del",
+            Trigger::Keyboard(key) => key.symbol_or_name(),
+            Trigger::Mouse(PointerButton::Primary) => tr().mouse_left,
+            Trigger::Mouse(PointerButton::Secondary) => tr().mouse_right,
+            Trigger::Mouse(PointerButton::Middle) => tr().mouse_middle,
+            Trigger::Mouse(PointerButton::Extra1) => tr().mouse_back,
+            Trigger::Mouse(PointerButton::Extra2) => tr().mouse_forward,
         });
         text
     }
 
     pub(crate) fn escape(self) -> bool {
-        self.key == Key::Escape
+        self.key == Trigger::Keyboard(Key::Escape)
     }
 
     fn reserved(self, mode: Mode) -> bool {
+        let Trigger::Keyboard(key) = self.key else { return false };
         use Key::{
             AltLeft, AltRight, ArrowDown, ArrowUp, ControlLeft, ControlRight, Copy, Cut, Escape, F4, Insert, Paste, ShiftLeft, ShiftRight,
             SuperLeft, SuperRight, Tab,
         };
         if matches!(
-            self.key,
+            key,
             Escape
                 | Tab
                 | Copy
@@ -97,15 +120,15 @@ impl Chord {
         ) {
             return true;
         }
-        if self.alt && self.key == F4 {
+        if self.alt && key == F4 {
             return true;
         }
         if cfg!(windows)
-            && (self.key == Insert && (self.shift || self.command) || self.key == Delete && self.shift && (self.command || self.alt))
+            && (key == Insert && (self.shift || self.command) || key == Delete && self.shift && (self.command || self.alt))
         {
             return true;
         }
-        mode == Mode::Edit && !self.command && !self.alt && matches!(self.key, Space | Enter | ArrowLeft | ArrowRight | ArrowUp | ArrowDown)
+        mode == Mode::Edit && !self.command && !self.alt && matches!(key, Space | Enter | ArrowLeft | ArrowRight | ArrowUp | ArrowDown)
     }
 }
 
@@ -141,6 +164,7 @@ use Key::{
 actions! {
     Previous, prev, View, [Chord::plain(ArrowLeft), Chord::plain(PageUp)];
     Next, next, View, [Chord::plain(ArrowRight), Chord::plain(PageDown)];
+    ToggleWheel, keys_toggle_wheel, View, [Chord::mouse(PointerButton::Middle)];
     First, keys_first, View, [Chord::plain(Home)];
     Last, keys_last, View, [Chord::plain(End)];
     RefreshFolder, keys_refresh_folder, View, [Chord::plain(F5)];
@@ -195,7 +219,7 @@ actions! {
 impl Action {
     fn allowed_while_typing(self, chord: Chord) -> bool {
         self.defaults().contains(&chord)
-            && (chord.command || chord.key == F11)
+            && (chord.command || chord.key == Trigger::Keyboard(F11))
             && matches!(
                 self,
                 Self::Finish
@@ -215,16 +239,31 @@ impl Action {
 }
 
 mod key_name {
-    use egui::Key;
+    use super::Trigger;
+    use egui::{Key, PointerButton};
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(key: &Key, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(key.name())
+    pub fn serialize<S: Serializer>(key: &Trigger, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match key {
+            Trigger::Keyboard(key) => key.name(),
+            Trigger::Mouse(PointerButton::Primary) => "MouseLeft",
+            Trigger::Mouse(PointerButton::Secondary) => "MouseRight",
+            Trigger::Mouse(PointerButton::Middle) => "MouseMiddle",
+            Trigger::Mouse(PointerButton::Extra1) => "MouseBack",
+            Trigger::Mouse(PointerButton::Extra2) => "MouseForward",
+        })
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Key, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Trigger, D::Error> {
         let name = String::deserialize(deserializer)?;
-        Key::from_name(&name).ok_or_else(|| serde::de::Error::custom("unknown key"))
+        Ok(match name.as_str() {
+            "MouseLeft" => Trigger::Mouse(PointerButton::Primary),
+            "MouseRight" => Trigger::Mouse(PointerButton::Secondary),
+            "MouseMiddle" => Trigger::Mouse(PointerButton::Middle),
+            "MouseBack" => Trigger::Mouse(PointerButton::Extra1),
+            "MouseForward" => Trigger::Mouse(PointerButton::Extra2),
+            _ => Trigger::Keyboard(Key::from_name(&name).ok_or_else(|| serde::de::Error::custom("unknown key"))?),
+        })
     }
 }
 
@@ -267,6 +306,63 @@ impl Shortcuts {
             .iter()
             .copied()
             .find(|&action| action.available(mode) && self.keys(mode, action).contains(&chord))
+    }
+
+    // 侧键是翻图的附加默认操作。已有的键盘改键保留侧键，显式绑定侧键时则以新操作为准。
+    pub(crate) fn side_alias(&self, action: Action) -> Option<Chord> {
+        let button = match action {
+            Action::Previous => PointerButton::Extra1,
+            Action::Next => PointerButton::Extra2,
+            _ => return None,
+        };
+        let chord = Chord::mouse(button);
+        self.lookup(Mode::View, chord).is_none().then_some(chord)
+    }
+
+    pub(crate) fn mouse_binding(&self, mode: Mode, button: PointerButton, modifiers: Modifiers) -> Option<Action> {
+        let chord = Chord::pointer(button, modifiers);
+        self.lookup(mode, chord).or_else(|| {
+            if mode != Mode::View {
+                return None;
+            }
+            // 保留旧版按住修饰键时的中键和侧键行为，用户改绑后只接受精确匹配。
+            let plain = Chord::mouse(button);
+            match button {
+                PointerButton::Middle if self.keys(mode, Action::ToggleWheel).contains(&plain) => Some(Action::ToggleWheel),
+                PointerButton::Extra1 if self.side_alias(Action::Previous).is_some() => Some(Action::Previous),
+                PointerButton::Extra2 if self.side_alias(Action::Next).is_some() => Some(Action::Next),
+                _ => None,
+            }
+        })
+    }
+
+    /// 只接收画布自己的操作。侧键按下即触发，其余按键等单击成立，避开拖动。
+    pub(crate) fn mouse_action(&self, mode: Mode, resp: &egui::Response) -> Option<Action> {
+        let buttons = resp.ctx.input(|input| {
+            input.events.iter().filter_map(|event| match *event {
+                Event::PointerButton { button, modifiers, pressed, .. } => Some((button, modifiers, pressed)),
+                _ => None,
+            }).collect::<Vec<_>>()
+        });
+        for (button, modifiers, pressed) in buttons {
+            let id = resp.id.with(button as u8);
+            let mods = if matches!(button, PointerButton::Extra1 | PointerButton::Extra2) {
+                if !pressed || !resp.hovered() { continue; }
+                modifiers
+            } else if pressed {
+                // 松开鼠标前可能已经松开 Ctrl 等修饰键。先记录按下时的组合，拖动不触发。
+                resp.ctx.data_mut(|d| d.insert_temp(id, modifiers));
+                continue;
+            } else {
+                let down = resp.ctx.data_mut(|d| d.remove_temp::<Modifiers>(id));
+                if !resp.clicked_by(button) { continue; }
+                down.unwrap_or(modifiers)
+            };
+            if let Some(action) = self.mouse_binding(mode, button, mods) {
+                return Some(action);
+            }
+        }
+        None
     }
 
     pub(crate) fn assign(&mut self, mode: Mode, action: Action, key: Option<Chord>) -> Result<(), Conflict> {
@@ -333,7 +429,7 @@ impl Shortcuts {
         ctx.input(|i| {
             self.keys(Mode::View, action)
                 .iter()
-                .any(|&k| i.key_down(k.key) && Chord::new(k.key, i.modifiers) == k)
+                .any(|&k| matches!(k.key, Trigger::Keyboard(key) if i.key_down(key)) && Chord::new(k.key, i.modifiers) == k)
         })
     }
 
@@ -348,7 +444,8 @@ impl Shortcuts {
                     return true;
                 }
                 let repeat = matches!(event, Event::Key { repeat: true, .. });
-                if !(repeat && matches!(action, Action::Previous | Action::Next | Action::RefreshFolder)) && !actions.contains(&action) {
+                let once = matches!(action, Action::Previous | Action::Next | Action::RefreshFolder | Action::ToggleWheel);
+                if !(repeat && once) && !actions.contains(&action) {
                     actions.push(action);
                 }
                 false
@@ -412,7 +509,7 @@ pub(crate) fn event_key(event: &Event, modifiers: Modifiers) -> Option<Chord> {
         return None;
     }
     // 主键盘的 + 会带 Shift，和小键盘的 + 统一处理。
-    let mut chord = Chord::new(key, mods);
+    let mut chord = Chord::new(Trigger::Keyboard(key), mods);
     if key == Plus {
         chord.shift = false;
     }
@@ -490,7 +587,7 @@ mod tests {
                 events: vec![Event::ModifiersChanged(modifiers), event],
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| actions = shortcuts.pressed(ui.ctx(), mode, typing));
+            crate::ui::test_frame(&ctx, input, |ui| actions = shortcuts.pressed(ui.ctx(), mode, typing));
             actions
         };
         let shifted = Modifiers::COMMAND | Modifiers::SHIFT;

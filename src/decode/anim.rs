@@ -1,11 +1,10 @@
-//! 动图：GIF、APNG、动态 WebP。image crate 给出的每一帧已经合成好（处置方式、局部帧、透明色）。
+//! 动图：GIF、APNG、动态 WebP。交给播放器的每一帧已经合成好（处置方式、局部帧、透明色）。
 //! 帧延时 ≤ 10 ms 按 100 ms（与主流浏览器一致）；超出缓存的帧保留时间线与源数据，按需解码。
 
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
-use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::metadata::LoopCount;
@@ -51,24 +50,81 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Option<Result
 }
 
 fn gif(data: &[u8], opts: &Options) -> Result<Decoded, Error> {
-    let mut d = GifDecoder::new(Cursor::new(data)).map_err(img_error)?;
-    let (w, h) = d.dimensions();
-    opts.check_working(w, h, 20)?;
-    d.set_limits(opts.image_limits()).map_err(img_error)?;
-    collect(d.into_frames(), w, h, ImageFormat::Gif, gif_plays(data), opts, data)
+    let (w, h, frames) = gif_frames(data, opts)?;
+    collect(frames, w, h, ImageFormat::Gif, gif_plays(data), opts, data)
+}
+
+/// gif 0.14.2 的逐行解码会把部分合法交错帧误报为截断。一次读完整帧的调色板索引，
+/// 再按 GIF 的四遍扫描顺序写入画布。查看、按需播放和缩略图共用同一条路径。
+pub(super) fn gif_frames<'a>(data: &'a [u8], opts: &Options) -> Result<(u32, u32, image::Frames<'a>), Error> {
+    let mut reader = gif::Decoder::new(data).map_err(|e| Error::Corrupt(e.to_string()))?;
+    let (w, h) = (u32::from(reader.width()), u32::from(reader.height()));
+    let working = opts.check_working(w, h, 20)?;
+    // 部分 GIF 的帧比逻辑画布稍大。按画布裁切显示；从工作预算扣除两张 RGBA 画布后再限制索引缓冲。
+    let max_indices = working - u64::from(w) * u64::from(h) * 8;
+    let mut canvas = image::RgbaImage::new(w, h);
+    let mut indices = Vec::new();
+    let frames = std::iter::from_fn(move || {
+        let frame = match reader.next_frame_info() {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return None,
+            Err(e) => return Some(Err(gif_error(e))),
+        };
+        let (left, top) = (u32::from(frame.left), u32::from(frame.top));
+        let (width, height) = (u32::from(frame.width), u32::from(frame.height));
+        let (interlaced, transparent, dispose) = (frame.interlaced, frame.transparent, frame.dispose);
+        let delay = image::Delay::from_numer_denom_ms(u32::from(frame.delay) * 10, 1);
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels == 0 || pixels > max_indices {
+            return Some(Err(gif_error("invalid GIF frame dimensions")));
+        }
+        if pixels as usize > indices.len() {
+            indices.reserve_exact(pixels as usize - indices.len());
+        }
+        indices.resize(pixels as usize, 0);
+        match reader.fill_buffer(&mut indices) {
+            Ok(true) => {}
+            Ok(false) => return Some(Err(gif_error("truncated GIF frame"))),
+            Err(e) => return Some(Err(gif_error(e))),
+        }
+        let palette = match reader.palette() {
+            Ok(palette) => palette,
+            Err(e) => return Some(Err(gif_error(e))),
+        };
+        let mut image = canvas.clone();
+        let passes: &[(u32, usize)] = if interlaced { &[(0, 8), (4, 8), (2, 4), (1, 2)] } else { &[(0, 1)] };
+        let rows = passes.iter().flat_map(|&(start, step)| (start..height).step_by(step));
+        for (row, y) in indices.chunks_exact(width as usize).zip(rows) {
+            let y = top + y;
+            if y >= h { continue; }
+            for (x, &index) in (left..w).zip(row) {
+                if Some(index) != transparent {
+                    let offset = usize::from(index) * 3;
+                    if let Some(rgb) = palette.get(offset..offset + 3) {
+                        image.put_pixel(x, y, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+                    }
+                }
+                match dispose {
+                    gif::DisposalMethod::Any | gif::DisposalMethod::Keep => canvas.put_pixel(x, y, *image.get_pixel(x, y)),
+                    gif::DisposalMethod::Background => canvas.put_pixel(x, y, image::Rgba([0; 4])),
+                    gif::DisposalMethod::Previous => {}
+                }
+            }
+        }
+        Some(Ok(image::Frame::from_parts(image, 0, 0, delay)))
+    });
+    Ok((w, h, image::Frames::new(Box::new(frames))))
+}
+
+fn gif_error(error: impl ToString) -> image::ImageError {
+    image::ImageError::Decoding(image::error::DecodingError::new(ImageFormat::Gif.into(), error.to_string()))
 }
 
 /// 从头逐帧解码（每帧已经合成好）；f 返回 false 时停下
 pub fn each_frame(data: &[u8], format: ImageFormat, opts: &Options, mut f: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<(), Error> {
     let cur = || Cursor::new(data);
     let frames = match format {
-        ImageFormat::Gif => {
-            let mut d = GifDecoder::new(cur()).map_err(img_error)?;
-            let (w, h) = d.dimensions();
-            opts.check_working(w, h, 20)?;
-            d.set_limits(opts.image_limits()).map_err(img_error)?;
-            d.into_frames()
-        }
+        ImageFormat::Gif => gif_frames(data, opts)?.2,
         ImageFormat::Png => {
             let d = PngDecoder::with_limits(cur(), opts.image_limits()).map_err(img_error)?;
             let (w, h) = d.dimensions();
@@ -209,6 +265,50 @@ mod tests {
     fn single_frame_gif_is_still() {
         let d = super::super::decode_bytes(&make_gif(None, 1, 0), "gif", &Options::default()).unwrap();
         assert!(!d.is_animated());
+    }
+
+    #[test]
+    fn gif_clips_frame_edges_to_the_logical_canvas() {
+        let mut data = Vec::new();
+        {
+            let mut encoder = gif::Encoder::new(&mut data, 2, 2, &[255, 0, 0, 0, 0, 255]).unwrap();
+            encoder.write_frame(&gif::Frame {
+                width: 3, height: 2, buffer: vec![0, 1, 1, 1, 0, 0].into(), ..Default::default()
+            }).unwrap();
+        }
+        let decoded = gif(&data, &Options::default()).unwrap();
+        let red = Rgba([255, 0, 0, 255]);
+        let blue = Rgba([0, 0, 255, 255]);
+        assert_eq!(decoded.first_image().pixels().copied().collect::<Vec<_>>(), [red, blue, blue, red]);
+    }
+
+    #[test]
+    fn interlaced_gif_decodes_complete_rows_and_composites_later_frames() {
+        let mut data = Vec::new();
+        {
+            let mut palette = [0; 768];
+            palette[765..].copy_from_slice(&[50, 209, 186]);
+            palette[3] = 255;
+            let mut encoder = gif::Encoder::new(&mut data, 513, 261, &palette).unwrap();
+            encoder.write_frame(&gif::Frame {
+                width: 513, height: 261, interlaced: true, buffer: vec![255; 513 * 261].into(), ..Default::default()
+            }).unwrap();
+            encoder.write_frame(&gif::Frame {
+                top: 1, left: 3, width: 2, height: 5, interlaced: true, transparent: Some(0),
+                buffer: vec![1, 0, 1, 1, 0, 1, 1, 0, 0, 0].into(), ..Default::default()
+            }).unwrap();
+        }
+        let green = Rgba([50, 209, 186, 255]);
+        let mut expected = RgbaImage::from_pixel(513, 261, green);
+        for (x, y) in [(3, 1), (3, 5), (4, 5), (4, 3), (3, 2)] {
+            expected.put_pixel(x, y, Rgba([255, 0, 0, 255]));
+        }
+        for anim_cache in [0, 4 << 20] {
+            let decoded = gif(&data, &Options { anim_cache, ..Default::default() }).unwrap();
+            assert!(decoded.first_image().pixels().all(|p| *p == green));
+            assert_eq!(decoded.content.frame_count(), 2);
+            assert_eq!(decoded.content.image_at(1).unwrap().as_ref(), &expected);
+        }
     }
 
     #[test]

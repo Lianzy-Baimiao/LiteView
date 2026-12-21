@@ -208,12 +208,13 @@ mod tests {
         let expected = resample::affected(&exact.ax, &exact.ay, dirty).intersect(&area);
         let id = exact.tex.id();
         exact.patch(&img, IRect::new(0, 0, 10, 10));
-        let changes = ctx.tex_manager().write().take_delta();
-        let changes = &changes.set[&id];
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let changes = &delta.set[&id];
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0].image.size(), [190, 130]);
         assert_eq!(changes[1].pos, Some([0, 0]));
         assert_eq!(changes[1].image.size(), [expected.width() as usize, expected.height() as usize]);
+        delta.clear();
         for (dims, viewport) in [([374, 300], area), (size, IRect::new(10, 10, 140, 130))] {
             let (tx, rx) = channel();
             tx.send(compute(&img, size, area)).unwrap();

@@ -116,8 +116,8 @@ impl App {
             ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(100));
         }
         let resp = ui.interact(rect, ui.id().with("canvas"), Sense::click_and_drag());
-        self.pointer(&ctx, &resp);
-        self.menu_open = self.context_menu(&resp);
+        let handled = self.pointer(&ctx, &resp);
+        self.menu_open = !handled && self.context_menu(&resp);
         match &self.cur {
             None => self.empty_state(ui, rect),
             Some(c) => match &c.loaded {
@@ -268,29 +268,29 @@ impl App {
         }
     }
 
-    fn pointer(&mut self, ctx: &egui::Context, resp: &egui::Response) {
+    /// 返回本次点击是否已交给缩略图或自定义快捷键。
+    fn pointer(&mut self, ctx: &egui::Context, resp: &egui::Response) -> bool {
         // 画布先于浮层处理输入；连缩略图条刚出现的一帧也不能透传滚轮、点击或拖动。
         if self.thumbnail_strip_blocks_pointer(ctx) {
             self.fling = Vec2::ZERO;
-            return;
+            return true;
         }
         // 这次按下已经交给系统移动 / 改大小窗口：松开之前不平移、不算点击
         if self.window_op {
-            return;
+            return false;
         }
         let moves = self.drag_moves_window(ctx, self.shown.map(|s| self.view.shown_size(s.width, s.height)));
         if resp.drag_started_by(egui::PointerButton::Primary) {
             log::debug!("开始拖：{}，缩放 {:.4}，画布 {:?}，fitted {}", if moves { "移动窗口" } else { "平移" }, self.view.zoom, self.canvas.size(), self.view.fitted);
             if moves {
                 self.start_window_drag(ctx);
-                return;
+                return false;
             }
         }
         let ppp = ctx.pixels_per_point();
         let rect = self.canvas;
-        let Some(s) = self.shown else { return };
-        let size = self.view.shown_size(s.width, s.height);
-        if resp.dragged_by(egui::PointerButton::Primary) {
+        let size = self.shown.map(|s| self.view.shown_size(s.width, s.height));
+        if size.is_some() && resp.dragged_by(egui::PointerButton::Primary) {
             self.view.offset += resp.drag_delta();
             self.view.fitted = false;
             self.fling = if self.settings.drag_inertia { ctx.input(|i| i.pointer.velocity()) } else { Vec2::ZERO };
@@ -298,7 +298,14 @@ impl App {
         if resp.drag_stopped() && ctx.input(|i| i.pointer.velocity().length()) < 50.0 {
             self.fling = Vec2::ZERO;
         }
-        if resp.double_clicked() {
+        let interactive = !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx);
+        if interactive && !ctx.egui_wants_keyboard_input()
+            && let Some(action) = self.settings.shortcuts.mouse_action(crate::shortcuts::Mode::View, resp)
+        {
+            self.view_actions(ctx, [action]);
+            return true;
+        }
+        if interactive && resp.double_clicked() && let Some(size) = size {
             match self.settings.double_click {
                 DoubleClick::Fullscreen => self.toggle_fullscreen(ctx),
                 // 和 Esc、Ctrl+W 一样走关闭窗口（旋转了没保存时先问）
@@ -314,16 +321,7 @@ impl App {
                 }
             }
         }
-        if resp.clicked_by(egui::PointerButton::Middle) && !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx) {
-            self.settings.wheel = match self.settings.wheel {
-                WheelAction::Zoom => WheelAction::Navigate,
-                WheelAction::Navigate => WheelAction::Zoom,
-            };
-            self.wheel_acc = 0.0;
-            self.show_toast(if self.settings.wheel == WheelAction::Zoom { tr().wheel_zoom } else { tr().wheel_nav });
-            self.save_settings();
-        }
-        if resp.hovered() {
+        if resp.hovered() && interactive {
             let (mut factor, mut nav) = (1.0f32, 0.0f32);
             let navigate = self.settings.wheel == WheelAction::Navigate;
             ctx.input(|i| {
@@ -341,7 +339,7 @@ impl App {
                     }
                 }
             });
-            if (factor - 1.0).abs() > 1e-4 {
+            if (factor - 1.0).abs() > 1e-4 && let Some(size) = size {
                 let anchor = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(rect.center());
                 let fit = View::fit_zoom(FitMode::Fit, self.fit_area(), ppp, size);
                 let from = self.view.target_zoom();
@@ -357,18 +355,8 @@ impl App {
                 self.navigate(d);
             }
         }
-        let back_fwd = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: true, .. } => Some(-1),
-                egui::Event::PointerButton { button: egui::PointerButton::Extra2, pressed: true, .. } => Some(1),
-                _ => None,
-            })
-        });
-        if let Some(d) = back_fwd {
-            self.navigate(d);
-        }
-        let s_pts = size * self.view.zoom / ppp;
-        if resp.hovered() && !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx) {
+        if resp.hovered() && interactive && let Some(size) = size {
+            let s_pts = size * self.view.zoom / ppp;
             let can_drag = moves || s_pts.x > rect.width() + 0.5 || s_pts.y > rect.height() + 0.5;
             if resp.dragged() && can_drag {
                 ctx.set_cursor_icon(CursorIcon::Grabbing);
@@ -379,6 +367,7 @@ impl App {
                 ctx.set_cursor_icon(CursorIcon::Grab);
             }
         }
+        false
     }
 
     fn empty_state(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -509,7 +498,7 @@ mod tests {
     fn frame(app: &mut App, ctx: &egui::Context, ppp: f32, zoom: Option<f32>) -> f32 {
         let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 700.0))), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-        let _ = ctx.run_ui(input, |ui| {
+        crate::ui::test_frame(ctx, input, |ui| {
             let rect = ui.max_rect();
             if let Some(z) = zoom {
                 app.view.zoom_to(z, rect.center(), false, rect);
@@ -528,7 +517,7 @@ mod tests {
         let color = Color32::from_rgb(46, 83, 112);
         let paint = |app: &mut App| {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(480.0, 360.0))), ..Default::default() };
-            let out = ctx.run_ui(raw, |ui| app.canvas_ui(ui));
+            let out = crate::ui::test_frame(&ctx, raw, |ui| app.canvas_ui(ui));
             let colors = theme::palette(&ctx).checker;
             let checker_id = egui::Id::new(("checker", colors[0].to_array(), colors[1].to_array()));
             let checker = ctx.data(|data| data.get_temp::<egui::TextureHandle>(checker_id)).map(|texture| texture.id());
@@ -610,13 +599,12 @@ mod drag_tests {
             let mut input = self.input.clone();
             input.events = vec![Event::ModifiersChanged(self.modifiers)];
             input.events.extend(events);
-            let mut out = self.ctx.run_ui(input, |ui| {
+            let mut out = crate::ui::test_frame(&self.ctx, input, |ui| {
                 self.app.canvas = ui.max_rect();
                 let resp = ui.interact(ui.max_rect(), ui.id().with("canvas"), Sense::click_and_drag());
                 self.app.pointer(ui.ctx(), &resp);
             });
             self.cursor = out.platform_output.cursor_icon;
-            out.textures_delta.clear();
             out.viewport_output.remove(&ViewportId::ROOT).unwrap().commands
         }
 
@@ -679,6 +667,66 @@ mod drag_tests {
         let before = c.app.view.zoom;
         c.frame(vec![wheel(Modifiers::NONE)]);
         assert!(c.app.view.zoom > before);
+    }
+
+    #[test]
+    fn mouse_shortcuts_replace_side_navigation_and_right_click_without_double_firing() {
+        use crate::shortcuts::{Chord, Mode};
+        let mut c = Canvas::new(400, 300, 1.0);
+        let pos = pos2(300.0, 300.0);
+        let click = |c: &mut Canvas, button| {
+            c.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                c.frame(vec![Event::PointerButton { pos, button, pressed, modifiers: c.modifiers }]);
+            }
+        };
+        for (button, dir) in [(PointerButton::Extra1, -1), (PointerButton::Extra2, 1)] {
+            click(&mut c, button);
+            assert_eq!(c.app.flip.pressed.take(), Some(dir));
+        }
+        c.app.settings.shortcuts.assign(Mode::View, Action::ToggleWheel, Some(Chord::plain(egui::Key::J))).unwrap();
+        click(&mut c, PointerButton::Middle);
+        assert_eq!(c.app.settings.wheel, WheelAction::Zoom);
+        for button in [PointerButton::Primary, PointerButton::Secondary, PointerButton::Middle, PointerButton::Extra1, PointerButton::Extra2] {
+            c.app.settings.shortcuts.assign(Mode::View, Action::Info, Some(Chord::mouse(button))).unwrap();
+            c.app.info_open = false;
+            click(&mut c, button);
+            assert!(c.app.info_open, "{button:?}");
+            assert!(c.app.flip.pressed.is_none());
+            assert_eq!(c.app.settings.wheel, WheelAction::Zoom);
+        }
+        c.app.settings.shortcuts.assign(Mode::View, Action::ToggleWheel, Some(Chord::pointer(PointerButton::Secondary, Modifiers::SHIFT))).unwrap();
+        let mut frame = |events| {
+            let mut input = c.input.clone();
+            input.events = events;
+            crate::ui::test_frame(&c.ctx, input, |ui| {
+                c.app.canvas_ui(ui);
+                c.app.keyboard(ui.ctx());
+            });
+        };
+        frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let modifiers = if pressed { Modifiers::SHIFT } else { Modifiers::NONE };
+            frame(vec![Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers }]);
+        }
+        assert_eq!(c.app.settings.wheel, WheelAction::Navigate);
+        assert!(!c.app.menu_open && !c.ctx.any_popup_open());
+    }
+
+    #[test]
+    fn navigation_mouse_inputs_can_leave_an_error_page() {
+        let mut c = Canvas::new(400, 300, 1.0);
+        c.app.shown = None;
+        c.app.folder.files = vec!["broken.png".into(), "next.png".into()];
+        c.app.show_current();
+        c.app.cur.as_mut().unwrap().loaded = Some(Err(Error::Unsupported));
+        c.app.settings.wheel = WheelAction::Navigate;
+        let pos = pos2(300.0, 300.0);
+        c.frame(vec![Event::PointerMoved(pos)]);
+        c.frame(vec![Event::PointerButton { pos, button: PointerButton::Extra2, pressed: true, modifiers: Modifiers::NONE }]);
+        assert_eq!(c.app.flip.pressed.take(), Some(1));
+        c.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -1.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE }]);
+        assert_eq!(c.app.folder.index, 1);
     }
 
     #[test]
@@ -818,7 +866,7 @@ mod drag_tests {
             *c.input.time.as_mut().unwrap() += 0.02;
             let mut input = c.input.clone();
             input.events = events;
-            let _ = c.ctx.run_ui(input, |ui| c.app.canvas_ui(ui));
+            crate::ui::test_frame(&c.ctx, input, |ui| c.app.canvas_ui(ui));
         };
         frame(&mut c, vec![Event::PointerMoved(at)]);
         frame(&mut c, vec![Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE }]);
@@ -851,12 +899,12 @@ mod drag_tests {
     /// 画布那一帧：透出桌面了没有、有没有提示「重新打开」
     fn see_through_after_frame(c: &mut Canvas) -> bool {
         let input = c.input.clone();
-        let _ = c.ctx.run_ui(input, |ui| c.app.canvas_ui(ui));
+        crate::ui::test_frame(&c.ctx, input, |ui| c.app.canvas_ui(ui));
         c.app.see_through
     }
 
     fn painted_outline(canvas: &mut Canvas) -> Option<egui::Stroke> {
-        let out = canvas.ctx.run_ui(canvas.input.clone(), |ui| {
+        let out = crate::ui::test_frame(&canvas.ctx, canvas.input.clone(), |ui| {
             canvas.app.canvas_ui(ui);
             canvas.app.window_outline(ui);
         });
@@ -873,7 +921,7 @@ mod drag_tests {
         canvas.app.settings.background = Background::Custom;
         canvas.app.settings.background_rgb = [46, 83, 112];
         canvas.app.see_through_avail = SeeThrough::Yes;
-        let paint = |canvas: &mut Canvas| canvas.ctx.run_ui(canvas.input.clone(), |ui| canvas.app.canvas_ui(ui));
+        let paint = |canvas: &mut Canvas| crate::ui::test_frame(&canvas.ctx, canvas.input.clone(), |ui| canvas.app.canvas_ui(ui));
         for (percent, alpha) in [(0, 0), (50, 128), (100, 255)] {
             canvas.app.settings.background_opacity = Some(percent);
             let out = paint(&mut canvas);
@@ -1011,6 +1059,18 @@ mod drag_tests {
         c.app.shown = Some(crate::app::Shown { width: 300, height: 200, has_alpha: true, translucent: true });
         assert!(!see_through_after_frame(&mut c));
         assert!(c.app.toast.is_none());
+    }
+
+    #[test]
+    fn a_double_click_behind_a_menu_cannot_close_the_window() {
+        let mut c = Canvas::new(300, 200, 1.0);
+        c.app.settings.double_click = DoubleClick::Close;
+        c.app.menu_open = true;
+        c.frame(vec![Event::PointerMoved(pos2(300.0, 300.0))]);
+        for _ in 0..2 {
+            c.button(true);
+            assert!(!c.button(false).contains(&ViewportCommand::Close));
+        }
     }
 
     #[test]

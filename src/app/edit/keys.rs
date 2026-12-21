@@ -8,7 +8,7 @@ use super::{Drag, Editor, SaveThen, Tool};
 use crate::app::App;
 
 impl App {
-    pub(crate) fn edit_keys(&mut self, ctx: &egui::Context, ed: &mut Editor) {
+    pub(crate) fn edit_keys(&mut self, ctx: &egui::Context, ed: &mut Editor, mouse_action: Option<Action>) {
         if self.dialog.is_some() || self.settings_page.is_some() || self.printing() || ed.resize.is_some() || ed.save_options.is_some() || ed.busy() {
             return;
         }
@@ -29,7 +29,8 @@ impl App {
             self.edit_escape(ctx, ed);
             return;
         }
-        for action in self.settings.shortcuts.pressed(ctx, Mode::Edit, typing) {
+        let keys = self.settings.shortcuts.pressed(ctx, Mode::Edit, typing);
+        for action in mouse_action.into_iter().chain(keys) {
             match action {
                 Action::Cut => self.edit_copy(ed, super::CopyThen::Cut),
                 Action::Copy => self.edit_copy(ed, super::CopyThen::Stay),

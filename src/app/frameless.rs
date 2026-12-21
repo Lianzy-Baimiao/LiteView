@@ -812,7 +812,7 @@ mod tests {
         app.canvas = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
         app.shown = Some(crate::app::Shown { width: 320, height: 200, has_alpha: false, translucent: false });
         let resize = |app: &mut App| {
-            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let out = crate::ui::test_frame(&ctx, egui::RawInput::default(), |ui| {
                 app.update_window(ui.ctx(), None);
                 app.hug(ui.ctx());
             });
@@ -840,7 +840,7 @@ mod tests {
         let settings = Settings { ask_default_app: false, ..Default::default() };
         let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
         let press = egui::Event::Key { key: egui::Key::B, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
-        let out = ctx.run_ui(egui::RawInput { events: vec![press], ..Default::default() }, |ui| {
+        let out = crate::ui::test_frame(&ctx, egui::RawInput { events: vec![press], ..Default::default() }, |ui| {
             app.keyboard(ui.ctx());
             app.sync_frame(ui.ctx());
         });

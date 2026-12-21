@@ -402,7 +402,7 @@ mod tests {
     fn ready(t: &mut Thumbnails, ctx: &egui::Context, paths: &[PathBuf]) {
         let start = Instant::now();
         loop {
-            let _ = ctx.run_ui(egui::RawInput::default(), |_| {
+            crate::ui::test_frame(ctx, egui::RawInput::default(), |_| {
                 t.poll(ctx);
                 t.set_visible(paths, [96, 72], ctx, true);
             });
@@ -442,13 +442,13 @@ mod tests {
         let mut delay = Duration::MAX;
         // Drain egui's initial repaints so only the strip's retry remains.
         for _ in 0..4 {
-            let out = ctx.run_ui(egui::RawInput::default(), |_| t.set_visible(&paths, [96, 72], &ctx, true));
+            let out = crate::ui::test_frame(&ctx, egui::RawInput::default(), |_| t.set_visible(&paths, [96, 72], &ctx, true));
             delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         }
         assert!(delay <= Duration::from_millis(50), "visible strip has no timely retry: {delay:?}");
         assert_eq!(t.stats().workers_started, 0);
         for _ in 0..4 {
-            let out = ctx.run_ui(egui::RawInput::default(), |_| t.clear());
+            let out = crate::ui::test_frame(&ctx, egui::RawInput::default(), |_| t.clear());
             delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         }
         assert_eq!(delay, Duration::MAX, "disabled strip keeps polling");

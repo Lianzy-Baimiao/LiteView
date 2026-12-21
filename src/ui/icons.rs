@@ -22,6 +22,7 @@ icons! {
     Prev => "prev", Next => "next", ZoomIn => "zoom_in", ZoomOut => "zoom_out", Fit => "fit", Actual => "actual",
     RotateCw => "rotate_cw", RotateCcw => "rotate_ccw", Edit => "edit", Delete => "delete", Thumbnails => "thumbnails", Info => "info",
     Play => "play", Pause => "pause", FramePrev => "frame_prev", FrameNext => "frame_next", Open => "open",
+    Camera => "camera",
     Image => "image", ImageOff => "image_off", Paste => "paste", Settings => "settings", Fullscreen => "fullscreen",
     Close => "close", Warning => "warning", Undo => "undo", Redo => "redo", Select => "select", Crop => "crop",
     Resize => "resize", Pencil => "pencil", Brush => "brush", Highlighter => "highlighter", Eraser => "eraser",
@@ -94,7 +95,7 @@ mod tests {
 
     #[test]
     fn icons_rasterize() {
-        for icon in [Icon::Prev, Icon::Mosaic, Icon::Lasso, Icon::Ellipse, Icon::Thumbnails] {
+        for icon in [Icon::Prev, Icon::Mosaic, Icon::Lasso, Icon::Ellipse, Icon::Thumbnails, Icon::Camera] {
             let img = rasterize(icon.svg(), 40);
             assert!(img.pixels.iter().any(|p| p.a() > 200), "{icon:?} is blank");
         }

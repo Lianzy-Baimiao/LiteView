@@ -13,8 +13,8 @@ LiteView is a lightweight, offline image viewer and editor written in Rust. Brow
 
 ## Browse a folder
 
-- Use **←** and **→** to move between images. Hold either key to keep going. In **Settings → Viewing**, set the interval from 100 to 2,000 ms or reverse the wheel direction for browsing and zooming independently.
-- Move the pointer to the bottom to reveal the toolbar. Turn on thumbnails, then scroll or drag the strip and click a preview to jump to that image. Lock zoom to compare pictures of the same size at the same position.
+- Use **←** and **→** to move between images. Hold either key to keep going. In **Settings → Viewing**, set the interval from 100 to 2,000 ms or reverse the wheel direction independently for zooming, browsing images and scrolling thumbnails.
+- Move the pointer to the bottom to reveal the toolbar. Turn on thumbnails, then scroll or drag the strip and click a preview to jump to that image. **Always show the bottom toolbar** also keeps the thumbnail strip visible. Lock zoom to compare pictures of the same size at the same position.
 - On Windows, press **F5** after changing the sort order in File Explorer. LiteView can follow the order in a regular folder. Search results, libraries and other file managers may fall back to sorting by name.
 - When a full image exceeds the memory budget, **Load reduced preview** can open a read-only view of some static PNGs and, on Windows, baseline JPEGs. The source file must be at most 128 MiB. The preview is limited to 2,048 pixels on the long side. [Memory measurements (Chinese)](docs/performance-1.18.md)
 
@@ -30,7 +30,7 @@ Press **M** and choose a brush or rectangle. **Solid** follows the primary color
 
 ## Work with animations
 
-Play GIF, APNG and animated WebP files, adjust playback speed or pause and step through frames. Right-click to choose **Copy animation file** or **Copy current frame**. By default, **Ctrl+C** copies the original file for GIFs and the current frame for other animations. Keep the source file in place until you paste it. You can also export a frame as a still image.
+Play GIF, APNG and animated WebP files, adjust playback speed or pause and step through frames. Right-click to choose **Copy animation file** or **Copy current frame**. By default, **Ctrl+C** copies the original file for GIFs and the current frame for other animations. Keep the source file in place until you paste it. Pause a GIF and click the camera on the playback bar to save the current frame at its original resolution. The default name is `filename-frame.png`, with frames numbered from 1.
 
 ![A GIF paused on frame 4 of 48 with the timeline and speed controls visible](docs/images/readme-v1.19.0/animation.png)
 
@@ -54,7 +54,8 @@ Play GIF, APNG and animated WebP files, adjust playback speed or pause and step 
 | Action | Shortcut |
 |---|---|
 | Open / paste | Ctrl+O / Ctrl+V |
-| Previous / next image | ← / → (hold to keep going) |
+| Previous / next image | ← / → (hold to keep going) or mouse buttons 4 / 5 |
+| Switch between wheel zoom and navigation | Middle click |
 | Refresh folder order | F5 |
 | Fit to window / actual size | Ctrl+0 / Ctrl+1 |
 | Full screen / borderless (Windows) | F11 / Ctrl+B |
@@ -64,7 +65,7 @@ Play GIF, APNG and animated WebP files, adjust playback speed or pause and step 
 | Play or pause animation / previous or next frame | Space / , / . |
 | Image info / close the window | I / Esc or Ctrl+W (double-click can close it too, see Settings) |
 
-The table shows the defaults. In **Settings → Shortcuts**, choose viewing or editing, click a shortcut and press the new key combination.
+The table shows the defaults. In **Settings → Shortcuts**, choose viewing or editing, click a shortcut and press a key or mouse button. You can combine the left, right, middle and two side buttons with Ctrl, Shift or Alt. Mouse shortcuts apply on the canvas.
 
 ## Building from source
 

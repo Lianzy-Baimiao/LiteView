@@ -201,6 +201,7 @@ pub struct Settings {
     pub custom_crop: [u16; 2],
     pub reverse_zoom: bool,
     pub reverse_navigation: bool,
+    pub reverse_thumbnail_scroll: bool,
     pub flip_interval_ms: u32,
     pub smooth_zoom: bool,
     /// 放大超过这个比例（%）改用最近邻，看清每个像素
@@ -211,7 +212,7 @@ pub struct Settings {
     pub double_click: DoubleClick,
     pub preload: u32,
     pub cache_mb: u32,
-    /// 鼠标移到底部时显示同文件夹的缩略图；关闭时不创建缩略图任务。
+    /// 跟随底部工具栏显示同文件夹的缩略图；关闭时不创建缩略图任务。
     pub thumbnail_strip: bool,
     pub lock_zoom: bool,
     pub sort: SortKey,
@@ -298,6 +299,7 @@ impl Default for Settings {
             custom_crop: [21, 9],
             reverse_zoom: false,
             reverse_navigation: false,
+            reverse_thumbnail_scroll: false,
             flip_interval_ms: 300,
             smooth_zoom: true,
             nearest_above: 400,
@@ -420,6 +422,9 @@ impl Settings {
     /// 以前整个文件作废、全部回到默认（.bak 是同样的内容，也救不回来）。返回认不出的那几项（如 `window.size`）
     pub fn parse(text: &str) -> Result<(Self, Vec<String>), serde_json::Error> {
         let user: serde_json::Value = serde_json::from_str(text)?;
+        if !user.is_object() {
+            return Err(serde::de::Error::custom("expected a settings object"));
+        }
         let (mut s, dropped) = match serde_json::from_value::<Self>(user.clone()) {
             Ok(s) => (s, Vec::new()),
             Err(_) => {
@@ -438,6 +443,7 @@ impl Settings {
             s.redact_override = serde_json::from_value::<[u8; 3]>(rgb.clone()).ok().filter(|&color| color != [0; 3]);
         }
         s.shortcuts.validate();
+        s.preload = s.preload.min(3);
         s.flip_interval_ms = s.flip_interval_ms.clamp(100, 2000);
         s.background_opacity = s.background_opacity.map(|percent| percent.min(100));
         if s.custom_crop.contains(&0) {
@@ -468,14 +474,15 @@ impl Settings {
         }
         // 读、合并、写回之间别的窗口不插进来
         let _lock = save_lock(p);
-        let on_disk = std::fs::read_to_string(p).ok().and_then(|t| Self::parse(&t).ok()).map(|(s, _)| s);
-        let out = match on_disk {
-            Some(disk) if disk != *base => merge(&disk, base, self),
+        let previous = std::fs::read_to_string(p).ok();
+        let on_disk = previous.as_deref().and_then(|t| Self::parse(t).ok());
+        let out = match &on_disk {
+            Some((disk, _)) if disk != base => merge(disk, base, self),
             _ => self.clone(),
         };
         let Ok(text) = serde_json::to_string_pretty(&out) else { return };
-        if p.exists() {
-            let _ = std::fs::copy(p, p.with_extension("json.bak"));
+        if let Some(old) = previous.filter(|_| on_disk.is_some()) {
+            let _ = crate::fsutil::atomic_write(&p.with_extension("json.bak"), |w| w.write_all(old.as_bytes()));
         }
         if let Err(e) = crate::fsutil::atomic_write(p, |w| w.write_all(text.as_bytes())) {
             log::warn!("保存设置失败：{e}");
@@ -622,6 +629,14 @@ mod tests {
         assert_eq!(s.jpeg_quality, 90);
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn preload_stays_in_the_supported_range() {
+        for (value, expected) in [(0, 0), (1, 1), (3, 3), (u32::MAX, 3)] {
+            let (s, _) = Settings::parse(&format!(r#"{{"preload":{value}}}"#)).unwrap();
+            assert_eq!(s.preload, expected);
+        }
     }
 
     #[test]
@@ -818,6 +833,22 @@ mod tests {
         let result = merge(&a, &base, &b);
         assert_eq!(result.shortcuts.view(Action::Previous), "K");
         assert_eq!(result.shortcuts.view(Action::Next), base.shortcuts.view(Action::Next));
+    }
+
+    #[test]
+    fn invalid_settings_cannot_replace_the_last_good_backup() {
+        let p = temp_file("recovery");
+        let backup = p.with_extension("json.bak");
+        let good = Settings { theme: ThemeMode::Dark, ..Default::default() };
+        std::fs::write(&backup, serde_json::to_string(&good).unwrap()).unwrap();
+        for corrupt in ["{oops", "null", "[]", "42"] {
+            std::fs::write(&p, corrupt).unwrap();
+            assert!(Settings::parse(corrupt).is_err());
+            good.save_to(&p, &good);
+            assert_eq!(read(&p), good);
+            assert_eq!(read(&backup), good);
+        }
+        std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
     }
 
     #[test]

@@ -50,8 +50,7 @@ impl App {
         let covers_error = !self.docked && canvas.height() < 380.0 && self.cur.as_ref().is_some_and(|c| matches!(c.loaded, Some(Err(_))));
         let show = self.cur.is_some() && !blocked && !covers_error && (pinned || near || on_dock || (self.bar_shown && super::popup_open(ctx)));
         self.bar_shown = show;
-        // 固定工具栏时缩略图仍按悬停显示，避免整段浏览期间持续解码。
-        self.thumbnail_strip_ui(ctx, show && (!pinned || near || on_dock));
+        self.thumbnail_strip_ui(ctx, show);
         if self.docked {
             if show && !pinned {
                 // 鼠标在小窗口上时这个窗口收不到移动，过一会儿再看一次
@@ -304,6 +303,7 @@ impl App {
 
     fn anim_contents(&mut self, ui: &mut egui::Ui) {
         let t = tr();
+        let gif = self.decoded().is_some_and(|d| d.info.format == "GIF");
         let delay = self.decoded().and_then(|d| match &d.content {
             crate::decode::Content::Animation { delays, .. } => self.play.as_ref().and_then(|p| delays.get(p.index).copied()),
             _ => None,
@@ -319,8 +319,13 @@ impl App {
         if widgets::icon_button(ui, Icon::FrameNext, t.frame_next, &self.settings.shortcuts.view(Action::FrameNext), true).clicked() {
             play.step(1);
         }
+        let capture = gif && {
+            let tip = if play.playing { t.pause_to_capture } else { t.capture_frame };
+            widgets::icon_button(ui, Icon::Camera, tip, "", !play.playing).clicked()
+        };
         let n = play.count();
-        if let Some(i) = scrubber(ui, play.index, n) {
+        let width = if gif && self.canvas.width() < 640.0 { 166.0 } else { 200.0 };
+        if let Some(i) = scrubber(ui, play.index, n, width) {
             play.seek(i);
             play.playing = false;
         }
@@ -337,6 +342,9 @@ impl App {
                 }
             }
         });
+        if capture {
+            self.save_as();
+        }
     }
 
     /// 翻页按钮：按下就翻一张，按住连续翻（`flip`）；键盘 / 读屏软件的「点击」也翻一张
@@ -454,14 +462,8 @@ impl App {
         let p = theme::palette(ctx);
         let text = text.clone();
         let free = if self.editor.is_some() { self.canvas } else { self.free_rect(ctx) };
-        let mut bottom = free.bottom();
-        if self.editor.is_none() && self.bar_shown && !self.docked {
-            let bars = if self.is_animated() { 2.0 } else { 1.0 };
-            bottom -= BAR_GAP + bars * (BAR_H + 8.0);
-        }
-        if let Some(strip) = self.thumbnail_strip_shown_rect() {
-            bottom = bottom.min(strip.top());
-        }
+        // 和信息面板一样预留底部空间，鼠标移入或移出时提示不跳动。
+        let mut bottom = if self.editor.is_none() && self.cur.is_some() { self.info_bottom(free) } else { free.bottom() };
         if self.zoom_osd.is_some() {
             bottom = bottom.min(free.bottom() - 42.0);
         }
@@ -511,9 +513,9 @@ fn text_changed(ctx: &egui::Context, id: Id, text: &str) -> bool {
 }
 
 /// 帧进度条：返回拖到的帧
-fn scrubber(ui: &mut egui::Ui, index: usize, n: usize) -> Option<usize> {
+fn scrubber(ui: &mut egui::Ui, index: usize, n: usize, width: f32) -> Option<usize> {
     let p = theme::palette(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 32.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click_and_drag());
     let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 14.0, 4.0));
     let frac = if n > 1 { index as f32 / (n - 1) as f32 } else { 0.0 };
     let x = track.left() + frac * track.width();
@@ -541,7 +543,7 @@ mod tests {
     fn hover_bottom(app: &mut App, ctx: &egui::Context) -> bool {
         let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 700.0))), ..Default::default() };
         input.events.push(egui::Event::PointerMoved(pos2(500.0, 690.0)));
-        let _ = ctx.run_ui(input, |ui| {
+        crate::ui::test_frame(ctx, input, |ui| {
             app.canvas = ui.max_rect();
             app.chrome(ui.ctx());
         });
@@ -555,7 +557,7 @@ mod tests {
         let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
         let error = crate::decode::Error::TooLarge { width: 24192, height: 32256 };
         app.cur = Some(crate::app::Current { path: "a.png".into(), loaded: Some(Err(error)), preview: None, since: std::time::Instant::now(), clipboard: false });
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        crate::ui::test_frame(&ctx, Default::default(), |ui| {
             app.canvas = Rect::from_min_size(egui::Pos2::ZERO, vec2(255.0, 150.0));
             app.chrome(ui.ctx());
         });
@@ -570,7 +572,7 @@ mod tests {
         let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
         play_gif(&mut app);
         let visible = |app: &mut App| {
-            let _ = ctx.run_ui(Default::default(), |ui| {
+            crate::ui::test_frame(&ctx, Default::default(), |ui| {
                 app.canvas = ui.max_rect();
                 app.chrome(ui.ctx());
             });
@@ -614,6 +616,25 @@ mod tests {
         app.play = Some(crate::viewer::playback::Playback::new(3, None, true, false));
     }
 
+    #[test]
+    fn gif_capture_button_tracks_playback_without_moving_the_timeline() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let settings = Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        play_gif(&mut app);
+        let mut capture = |playing| {
+            app.play.as_mut().unwrap().playing = playing;
+            let output = crate::ui::test_frame(&ctx, Default::default(), |ui| { ui.horizontal(|ui| app.anim_contents(ui)); });
+            let label = if playing { tr().pause_to_capture } else { tr().capture_frame };
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let (_, button) = tree.nodes.iter().find(|(_, node)| node.label() == Some(label)).unwrap();
+            assert_eq!(button.is_disabled(), playing);
+            button.bounds().unwrap()
+        };
+        assert_eq!(capture(true), capture(false));
+    }
+
     /// 问题 #9：点信息按钮后鼠标留在原位，再点一次就能关闭；面板不能推走或挡住工具栏。
     #[test]
     fn the_info_button_stays_in_place_and_can_close_the_panel() {
@@ -632,13 +653,12 @@ mod tests {
             let mut frame = |app: &mut App, events: Vec<egui::Event>| {
                 time += 0.05;
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height))), time: Some(time), events, ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| {
+                crate::ui::test_frame(&ctx, input, |ui| {
                     let info_was_open = app.info_open;
                     app.canvas_ui(ui);
                     app.chrome(ui.ctx());
                     app.info_panel(ui.ctx(), info_was_open);
                 });
-                out.textures_delta.clear();
             };
             for _ in 0..6 {
                 frame(&mut app, vec![egui::Event::PointerMoved(pos2(width / 2.0, height - 20.0))]);
@@ -703,15 +723,13 @@ mod tests {
         app.info_open = true;
         app.dock_hover = true;
         app.grown = Some(super::super::frameless::Grown { home: (500, 300, 800, 500), image: (500, 300, 800, 500), asked: (200, 120, 800, 680), shrinking: false, idle: 0, waited: 0 });
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        crate::ui::test_frame(&ctx, egui::RawInput::default(), |ui| {
             app.canvas = Rect::from_min_size(pos2(300.0, 180.0), vec2(300.0, 200.0));
             app.chrome(ui.ctx());
         });
-        out.textures_delta.clear();
         assert!(app.dock_wanted(), "the info toggle in the outside toolbar must stay available");
         app.menu_open = true;
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.chrome(ui.ctx()));
-        out.textures_delta.clear();
+        crate::ui::test_frame(&ctx, egui::RawInput::default(), |ui| app.chrome(ui.ctx()));
         assert!(!app.dock_wanted(), "a context menu still hides the toolbar");
     }
 
@@ -731,8 +749,7 @@ mod tests {
             time += 0.05;
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 420.0))), time: Some(time), events, ..Default::default() };
             let mut bar = Rect::NOTHING;
-            let mut out = ctx.run_ui(input, |_| bar = app.dock_ui(&ctx, Some((pos2(16.0, 16.0), Align2::LEFT_TOP))));
-            out.textures_delta.clear();
+            crate::ui::test_frame(&ctx, input, |_| bar = app.dock_ui(&ctx, Some((pos2(16.0, 16.0), Align2::LEFT_TOP))));
             bar
         };
         frame(&mut app, vec![]);
@@ -750,7 +767,7 @@ mod tests {
     fn pass(app: &mut App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) -> Vec<egui::ViewportCommand> {
         *t += 0.05;
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 700.0))), time: Some(*t), events, ..Default::default() };
-        let mut out = ctx.run_ui(input, |ui| {
+        let mut out = crate::ui::test_frame(ctx, input, |ui| {
             app.canvas = ui.max_rect();
             app.keyboard(ui.ctx());
             app.chrome(ui.ctx());
@@ -822,7 +839,7 @@ mod tests {
             let mut app = App::new(settings, Loader::new(0, crate::decode::Options::default(), 1 << 20), Default::default(), &ctx);
             let frame = |app: &mut App| {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 700.0))), ..Default::default() };
-                let _ = ctx.run_ui(input, |ui| {
+                crate::ui::test_frame(&ctx, input, |ui| {
                     app.canvas = ui.max_rect();
                     app.toast_ui(ui.ctx());
                 });

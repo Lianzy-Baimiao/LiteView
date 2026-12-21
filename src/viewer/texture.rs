@@ -367,9 +367,7 @@ pub fn quad_mesh(tex: egui::TextureId, rect: Rect, xf: Transform, src: [f32; 4],
     let mut mesh = Mesh::with_texture(tex);
     let corners = [(u0, v0, uv.left_top()), (u1, v0, uv.right_top()), (u1, v1, uv.right_bottom()), (u0, v1, uv.left_bottom())];
     for (u, v, t) in corners {
-        mesh.colored_vertex(xf.map(rect, u, v), Color32::WHITE);
-        let last = mesh.vertices.len() - 1;
-        mesh.vertices[last].uv = t;
+        mesh.vertices.push(egui::epaint::Vertex { pos: xf.map(rect, u, v), uv: t, color: Color32::WHITE });
     }
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);

@@ -190,6 +190,9 @@ impl App {
     }
 
     pub(crate) fn start_rename(&mut self) {
+        if self.rotation_save.is_some() || self.deleting_current() {
+            return;
+        }
         let Some(c) = self.cur.as_ref().filter(|c| !c.clipboard) else { return };
         let name = crate::natsort::file_name(&c.path);
         self.rename = Some(Rename { path: c.path.clone(), text: name, focus: true });

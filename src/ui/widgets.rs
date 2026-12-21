@@ -40,7 +40,8 @@ pub fn icon_button_ex(ui: &mut Ui, icon: Icon, tip: &str, shortcut: &str, enable
         icons::paint(ui, icon, egui::Rect::from_center_size(rect.center(), Vec2::splat(ICON)), color);
     }
     let text = if shortcut.is_empty() { tip.to_owned() } else { format!("{tip}  {shortcut}") };
-    if enabled { resp.on_hover_text(text) } else { resp.on_disabled_hover_text(text) }
+    // 禁用的图标只监听悬停，响应本身仍可能处于启用状态。
+    if resp.enabled() { resp.on_hover_text(text) } else { resp.on_disabled_hover_text(text) }
 }
 
 /// 主按钮旁的下拉箭头。

@@ -57,7 +57,7 @@ pub(crate) fn resize_rect(from: Rect, index: usize, p: Pos2, keep: bool) -> Rect
     r
 }
 impl App {
-    pub(crate) fn edit_pointer(&mut self, ctx: &egui::Context, resp: &egui::Response, ed: &mut Editor) {
+    pub(crate) fn edit_pointer(&mut self, ctx: &egui::Context, resp: &egui::Response, ed: &mut Editor, allow_shortcuts: bool) {
         let hover = ctx.input(|i| i.pointer.hover_pos());
         ed.cursor = hover.filter(|_| resp.hovered()).map(|p| self.screen_to_image(ed, p));
         let space = ctx.input(|i| i.key_down(egui::Key::Space)) && !ctx.egui_wants_keyboard_input();
@@ -66,7 +66,11 @@ impl App {
         let events: Vec<Event> = ctx.input(|i| i.events.clone());
         for e in events {
             match e {
-                Event::PointerButton { pos, button, pressed: true, .. } if ed.drag.is_none() && resp.hovered() && !blocked => {
+                Event::PointerButton { pos, button, pressed: true, modifiers } if ed.drag.is_none() && resp.hovered() && !blocked => {
+                    // 快捷键拥有这次按下，避免松开触发命令前先在图片上落笔。
+                    if allow_shortcuts && self.settings.shortcuts.mouse_binding(crate::shortcuts::Mode::Edit, button, modifiers).is_some() {
+                        continue;
+                    }
                     let p = self.screen_to_image(ed, pos);
                     match button {
                         PointerButton::Middle => ed.drag = Some(Drag::Pan),

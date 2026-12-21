@@ -8,7 +8,7 @@ use crate::shortcuts::{Action, Mode};
 impl App {
     pub(crate) fn keyboard(&mut self, ctx: &egui::Context) {
         let dropped: Option<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).next());
-        if let Some(p) = dropped {
+        if let Some(p) = dropped && !self.modal_open() {
             self.open_path(p, ctx);
         }
         if self.modal_open() || ctx.egui_wants_keyboard_input() {
@@ -16,15 +16,42 @@ impl App {
         }
         let actions = self.settings.shortcuts.pressed(ctx, Mode::View, false);
         for (action, dir) in [(Action::Next, 1), (Action::Previous, -1)] {
-            if actions.contains(&action) {
-                self.flip.pressed = Some(dir);
-            }
             if self.settings.shortcuts.held(ctx, action) {
                 self.flip.held = Some(dir);
             }
         }
+        self.view_actions(ctx, actions);
+        // 菜单开着时 Esc 留给菜单（工具栏上的菜单在这之后才画，先吃掉这个键它就关不掉了）
+        if !super::popup_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if self.settings_page.is_some() {
+                // 设置在单独的窗口里、图片窗口在最前面时：先关设置，不关程序
+                self.close_settings();
+            } else if self.info_open {
+                self.info_open = false;
+            } else if self.fullscreen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    pub(super) fn view_actions(&mut self, ctx: &egui::Context, actions: impl IntoIterator<Item = Action>) {
         for action in actions {
             match action {
+                Action::Previous => self.flip.pressed = Some(-1),
+                Action::Next => self.flip.pressed = Some(1),
+                Action::ToggleWheel => {
+                    use crate::i18n::tr;
+                    use crate::settings::WheelAction;
+                    self.settings.wheel = match self.settings.wheel {
+                        WheelAction::Zoom => WheelAction::Navigate,
+                        WheelAction::Navigate => WheelAction::Zoom,
+                    };
+                    self.wheel_acc = 0.0;
+                    self.show_toast(if self.settings.wheel == WheelAction::Zoom { tr().wheel_zoom } else { tr().wheel_nav });
+                    self.save_settings();
+                }
                 Action::Info => self.info_open = !self.info_open,
                 Action::Rename => self.start_rename(),
                 Action::Settings => {
@@ -61,7 +88,7 @@ impl App {
                     return;
                 }
                 Action::SaveAs => self.save_as(),
-                Action::Save if self.needs_rotation_prompt() => self.save_rotation(),
+                Action::Save if self.rotation_save.is_some() || self.needs_rotation_prompt() => self.save_rotation(None),
                 Action::Save if self.rotation_unsaved() && self.current_info().is_some() => {
                     self.show_toast(crate::i18n::tr().rotate_cannot_save);
                 }
@@ -70,19 +97,6 @@ impl App {
                 Action::Copy => self.copy_image(),
                 Action::Paste => self.paste(),
                 _ => {}
-            }
-        }
-        // 菜单开着时 Esc 留给菜单（工具栏上的菜单在这之后才画，先吃掉这个键它就关不掉了）
-        if !super::popup_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            if self.settings_page.is_some() {
-                // 设置在单独的窗口里、图片窗口在最前面时：先关设置，不关程序
-                self.close_settings();
-            } else if self.info_open {
-                self.info_open = false;
-            } else if self.fullscreen {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-            } else {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
     }
@@ -103,8 +117,26 @@ mod tests {
             Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers },
             Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers },
         ];
-        let mut out = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| app.keyboard(ui.ctx()));
+        let mut out = crate::ui::test_frame(ctx, RawInput { events, ..Default::default() }, |ui| app.keyboard(ui.ctx()));
         out.viewport_output.remove(&ViewportId::ROOT).map(|v| v.commands).unwrap_or_default()
+    }
+
+    #[test]
+    fn keyboard_wheel_switch_resets_scrolling_and_saves_the_mode() {
+        use crate::settings::WheelAction;
+        use crate::shortcuts::{Action, Chord, Mode};
+        let ctx = egui::Context::default();
+        let mut settings = Settings { ask_default_app: false, ..Default::default() };
+        settings.shortcuts.assign(Mode::View, Action::ToggleWheel, Some(Chord::ctrl(Key::J))).unwrap();
+        let mut app = App::new(settings, Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        app.wheel_acc = 0.7;
+        for repeat in [false, true, true] {
+            let key = Event::Key { key: Key::J, physical_key: None, pressed: true, repeat, modifiers: Modifiers::COMMAND };
+            crate::ui::test_frame(&ctx, RawInput { events: vec![key], ..Default::default() }, |ui| app.keyboard(ui.ctx()));
+            assert_eq!(app.settings.wheel, WheelAction::Navigate);
+        }
+        assert_eq!(app.saved_settings.wheel, WheelAction::Navigate);
+        assert_eq!(app.wheel_acc, 0.0);
     }
 
     #[test]
@@ -151,7 +183,7 @@ mod tests {
         let modifiers = Modifiers::COMMAND;
         let key = |pressed, repeat| Event::Key { key: Key::J, physical_key: None, pressed, repeat, modifiers };
         let mut frame = |events, millis| {
-            let _ = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| app.keyboard(ui.ctx()));
+            crate::ui::test_frame(&ctx, RawInput { events, ..Default::default() }, |ui| app.keyboard(ui.ctx()));
             app.flip.tick(now + Duration::from_millis(millis), true, app.settings.flip_interval_ms)
         };
         assert_eq!(frame(vec![Event::ModifiersChanged(modifiers), key(true, false)], 0), Some(1));

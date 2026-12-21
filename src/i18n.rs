@@ -88,6 +88,8 @@ strings! {
     pause: "暂停", "Pause";
     frame_prev: "上一帧", "Previous frame";
     frame_next: "下一帧", "Next frame";
+    capture_frame: "截图并保存当前帧", "Save current frame";
+    pause_to_capture: "暂停后可截取当前帧", "Pause to save the current frame";
     speed: "播放速度", "Playback speed";
     anim_no_edit: "动图不支持编辑", "Animated images can't be edited";
     // 右键菜单
@@ -187,7 +189,8 @@ strings! {
     s_reverse_zoom: "反转滚轮缩放方向", "Reverse wheel zoom";
     s_flip_interval: "长按翻页间隔（毫秒）", "Hold to navigate (ms per image)";
     s_reverse_navigation: "反转滚轮翻图方向", "Reverse wheel navigation";
-    s_wheel_hint: "单击鼠标中键切换；Ctrl+滚轮始终缩放。", "Middle-click to switch; Ctrl+wheel always zooms.";
+    s_reverse_thumbnail_scroll: "反转缩略图滚轮方向", "Reverse thumbnail scrolling";
+    s_wheel_hint: "按 {} 切换滚轮功能，Ctrl+滚轮始终缩放。", "Use {} to switch wheel modes. Ctrl+wheel always zooms.";
     wheel_zoom: "滚轮：缩放", "Mouse wheel: zoom";
     wheel_nav: "滚轮：上一张 / 下一张", "Mouse wheel: previous / next";
     s_smooth: "缩放动画", "Smooth zoom";
@@ -213,7 +216,7 @@ strings! {
     s_toolbar_pinned: "始终显示底部工具栏", "Always show the bottom toolbar";
     s_hide_toolbar_fullscreen: "全屏时自动隐藏工具栏", "Auto-hide toolbar in fullscreen";
     s_thumbnail_strip: "底部显示同文件夹缩略图", "Show folder thumbnails at the bottom";
-    s_thumbnail_strip_hint: "鼠标移到底部显示；滚轮或拖动浏览，点击切图。仅按需加载，缓存不写入磁盘。", "Move the pointer to the bottom to show thumbnails. Scroll or drag to browse, and click to open. Thumbnails load on demand and stay in memory.";
+    s_thumbnail_strip_hint: "缩略图跟随底部工具栏显示。滚轮或拖动浏览，点击切图。按需加载，缓存仅保留在内存中。", "Thumbnails appear with the bottom toolbar. Scroll or drag to browse and click to open. Thumbnails load on demand and stay in memory.";
     s_thumbnail_multi_hint: "性能提示：多窗口同时开启缩略图时，内存占用随窗口数增加，同时生成缩略图可能增加 CPU 负载。窗口较多时，建议按需关闭缩略图。", "Performance tip: Enabling thumbnails in multiple windows increases memory use with each window. Generating thumbnails simultaneously can increase CPU load. Consider turning thumbnails off when many windows are open.";
     thumbnail_multi_toast: "多窗口缩略图会增加内存和 CPU 占用", "Thumbnails in multiple windows increase memory and CPU use";
     thumbnail_loading: "正在加载缩略图", "Loading thumbnail";
@@ -249,17 +252,23 @@ strings! {
     keys_first: "第一张", "First image";
     keys_last: "最后一张", "Last image";
     keys_refresh_folder: "刷新文件夹顺序", "Refresh folder order";
+    keys_toggle_wheel: "切换滚轮功能", "Switch wheel mode";
+    mouse_left: "鼠标左键", "Left click";
+    mouse_right: "鼠标右键", "Right click";
+    mouse_middle: "鼠标中键", "Middle click";
+    mouse_back: "鼠标侧键 1", "Mouse 4";
+    mouse_forward: "鼠标侧键 2", "Mouse 5";
     s_sort_refresh: "更改排序后，按 {} 刷新。", "Press {} to refresh after changing the order.";
     keys_play: "播放 / 暂停", "Play / pause";
     keys_smaller: "减小画笔", "Decrease brush size";
     keys_larger: "增大画笔", "Increase brush size";
-    keys_hint: "点击快捷键后直接按下新组合，Esc 取消录入。", "Click a shortcut and press the new keys. Esc cancels recording.";
-    keys_record: "请按键…", "Press keys…";
+    keys_hint: "点击快捷键后按下键盘或鼠标按键，支持组合键。Esc 取消录入。鼠标快捷键在画布上生效。", "Click a shortcut, then press a key or mouse button with optional modifiers. Esc cancels. Mouse shortcuts apply on the canvas.";
+    keys_record: "请按键或点击鼠标…", "Press a key or click…";
     keys_reset: "恢复默认", "Reset";
     keys_reset_all: "重置本页", "Reset this mode";
     keys_taken: "已用于“{}”", "Already used by {}";
     keys_reserved: "此按键已保留，请换一个", "Reserved key. Try another.";
-    keys_view_help: "按住翻图键连续翻图，鼠标侧键也能翻图。单击中键切换滚轮模式，Ctrl+滚轮缩放，拖动平移。Esc 关闭浮层、退出全屏或关闭窗口。", "Hold a navigation key to keep paging or use the mouse side buttons. Middle-click switches wheel mode. Ctrl+wheel zooms. Drag to pan. Esc dismisses panels, leaves fullscreen or closes the window.";
+    keys_view_help: "按住翻图键连续翻图。Ctrl+滚轮缩放，拖动平移。Esc 关闭浮层、退出全屏或关闭窗口。", "Hold a navigation key to keep paging. Ctrl+wheel zooms. Drag to pan. Esc dismisses panels, leaves fullscreen or closes the window.";
     keys_edit_help: "空格加拖动或按住中键平移。方向键移动选区，按住 Shift 每次移动 10 像素。Enter 应用裁剪，Esc 取消当前操作或退出编辑。", "Pan with Space+drag or middle-drag. Arrow keys move the selection, Shift moves it by 10 pixels. Enter applies the crop. Esc cancels the current operation or leaves the editor.";
     close: "关闭", "Close";
     borderless: "无边框", "Borderless";

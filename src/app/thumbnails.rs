@@ -75,12 +75,11 @@ impl App {
         Some(Rect::from_min_size(pos2(canvas.center().x - width / 2.0, bottom - height), vec2(width, height)))
     }
 
-    fn thumbnail_strip_unblocked(&self, ctx: &egui::Context) -> bool {
-        let gesture_started_elsewhere = ctx.input(|input| {
+    fn thumbnail_gesture_blocked(&self, ctx: &egui::Context) -> bool {
+        self.window_op || ctx.input(|input| {
             input.pointer.any_down() && !self.thumbnail_ui.pointer_captured
                 && input.pointer.press_origin().is_some_and(|origin| self.thumbnail_strip_rect().is_none_or(|rect| !rect.contains(origin)))
-        });
-        !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx) && !self.window_op && !gesture_started_elsewhere
+        })
     }
 
     pub(super) fn thumbnail_strip_shown_rect(&self) -> Option<Rect> {
@@ -88,7 +87,8 @@ impl App {
     }
 
     pub(super) fn thumbnail_strip_hovered(&self, ctx: &egui::Context) -> bool {
-        self.thumbnail_strip_rect().is_some_and(|rect| self.thumbnail_strip_unblocked(ctx) && ctx.input(|input| {
+        !self.modal_open() && !self.menu_open && !self.menu_pending && !super::popup_open(ctx)
+            && self.thumbnail_strip_rect().is_some_and(|rect| !self.thumbnail_gesture_blocked(ctx) && ctx.input(|input| {
                 input.pointer.hover_pos().is_some_and(|at| rect.contains(at)) || self.thumbnail_ui.pointer_captured && input.pointer.any_down()
             }))
     }
@@ -108,7 +108,9 @@ impl App {
 
     pub(super) fn thumbnail_strip_ui(&mut self, ctx: &egui::Context, toolbar_shown: bool) {
         let rect = self.thumbnail_strip_rect();
-        let show = toolbar_shown && self.thumbnail_strip_unblocked(ctx) && rect.is_some();
+        // 其它区域按下时保留已显示的条和滚动位置，但拖动画布经过底部时不弹出、不接管手势。
+        let show = toolbar_shown && rect.is_some()
+            && (self.thumbnail_ui.shown || !self.thumbnail_gesture_blocked(ctx));
         if !show {
             self.thumbnail_ui.shown = false;
             self.thumbnail_ui.hover_since = None;
@@ -138,8 +140,11 @@ impl App {
         let count = self.folder.len();
         let palette = theme::palette(ctx);
         let mut clicked = None;
+        // 工具栏的下拉菜单可以盖在缩略图上，关闭菜单的点击不能同时翻图。
+        let interactive = !super::popup_open(ctx);
         Area::new(Id::new("thumbnail-strip"))
             .order(Order::Foreground)
+            .interactable(interactive)
             .fixed_pos(rect.min)
             .movable(false)
             .fade_in(false)
@@ -157,6 +162,7 @@ impl App {
                         .auto_shrink([false, false])
                         .content_margin(egui::Margin::ZERO)
                         .scroll_source(egui::scroll_area::ScrollSource::ALL)
+                        .wheel_scroll_multiplier(Vec2::splat(if self.settings.reverse_thumbnail_scroll { -1.0 } else { 1.0 }))
                         .horizontal_scroll_offset(self.thumbnail_ui.offset)
                         .show_viewport(ui, |ui, viewport| {
                             ui.set_width(count as f32 * ITEM_WIDTH);
@@ -192,7 +198,7 @@ impl App {
                                 }
                                 let name = crate::natsort::file_name(path);
                                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
-                                if response.clicked() {
+                                if interactive && response.clicked() {
                                     clicked = Some(index);
                                 }
                                 response.on_hover_text(if let Some(hint) = hint { format!("{name}\n{hint}") } else { name });
@@ -226,11 +232,10 @@ mod tests {
     fn frame(app: &mut App, ctx: &egui::Context, time: &mut f64, events: Vec<Event>) {
         *time += 0.05;
         let input = RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 700.0))), time: Some(*time), events, ..Default::default() };
-        let mut output = ctx.run_ui(input, |ui| {
+        crate::ui::test_frame(ctx, input, |ui| {
             app.canvas_ui(ui);
             app.chrome(ui.ctx());
         });
-        output.textures_delta.clear();
     }
 
     #[test]
@@ -256,7 +261,7 @@ mod tests {
 
     fn toolbar_frame(app: &mut App, ctx: &egui::Context, size: Vec2, time: &mut f64, outside: bool, events: Vec<Event>) -> egui::FullOutput {
         *time += 0.05;
-        ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(*time), events, ..Default::default() }, |ui| {
+        crate::ui::test_frame(ctx, RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(*time), events, ..Default::default() }, |ui| {
             #[cfg(windows)]
             if outside {
                 app.dock_ui(ui.ctx(), Some((pos2(16.0, 16.0), Align2::LEFT_TOP)));
@@ -313,9 +318,11 @@ mod tests {
         settings.enable_accesskit();
         let mut app = app(&main, true, 20);
         app.open_settings(Some(super::super::settings_ui::Page::View));
-        let settings_frame = |app: &mut App, events| settings.run_ui(RawInput {
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(780.0, 900.0))), events, ..Default::default()
-        }, |ui| { app.settings_window_ui(ui.ctx()); });
+        let settings_frame = |app: &mut App, events| {
+            crate::ui::test_frame(&settings, RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(780.0, 900.0))), events, ..Default::default()
+            }, |ui| { app.settings_window_ui(ui.ctx()); })
+        };
         for _ in 0..4 { settings_frame(&mut app, vec![]); }
         let output = settings_frame(&mut app, vec![]);
         let checkbox = control_rect(&output, egui::accesskit::Role::CheckBox, tr().s_thumbnail_strip);
@@ -392,6 +399,136 @@ mod tests {
         app.cur.as_mut().unwrap().clipboard = true;
         frame(&mut app, &ctx, &mut time, vec![]);
         assert!(!app.thumbnail_ui.shown);
+    }
+
+    #[test]
+    fn issue15_pinned_toolbar_keeps_thumbnails_visible_away_from_bottom() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, true, 20);
+        app.settings.toolbar_pinned = true;
+        let mut time = 0.0;
+        for _ in 0..8 {
+            frame(&mut app, &ctx, &mut time, vec![Event::PointerMoved(pos2(500.0, 300.0))]);
+        }
+        assert!(app.bar_shown);
+        assert!(app.thumbnail_ui.shown);
+        app.fullscreen = true;
+        app.settings.hide_toolbar_fullscreen = true;
+        frame(&mut app, &ctx, &mut time, vec![]);
+        assert!(!app.bar_shown && !app.thumbnail_ui.shown);
+        app.settings.hide_toolbar_fullscreen = false;
+        frame(&mut app, &ctx, &mut time, vec![]);
+        assert!(app.bar_shown && app.thumbnail_ui.shown);
+    }
+
+    #[test]
+    fn issue15_canvas_click_does_not_flash_the_strip() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, true, 20);
+        app.settings.toolbar_pinned = true;
+        let mut time = 0.0;
+        for _ in 0..8 {
+            frame(&mut app, &ctx, &mut time, vec![Event::PointerMoved(pos2(500.0, 690.0))]);
+        }
+        assert!(app.thumbnail_ui.shown);
+        app.thumbnail_ui.offset = 300.0;
+        let pos = pos2(500.0, 300.0);
+        for pressed in [true, false] {
+            frame(&mut app, &ctx, &mut time, vec![Event::PointerMoved(pos), Event::PointerButton {
+                pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+            }]);
+            assert!(app.thumbnail_ui.shown, "pressed={pressed}");
+            assert_eq!(app.thumbnail_ui.offset, 300.0);
+        }
+    }
+
+    #[test]
+    fn toolbar_popup_keeps_the_strip_visible_and_blocks_click_through() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = app(&ctx, true, 20);
+        app.settings.toolbar_pinned = true;
+        let mut time = 0.0;
+        let size = vec2(1000.0, 700.0);
+        for _ in 0..8 { frame(&mut app, &ctx, &mut time, vec![]); }
+        let toolbar = toolbar_frame(&mut app, &ctx, size, &mut time, false, vec![]);
+        let zoom = control_rect(&toolbar, egui::accesskit::Role::Button, "100%");
+        frame(&mut app, &ctx, &mut time, click(zoom.center()));
+        for _ in 0..3 { frame(&mut app, &ctx, &mut time, vec![]); }
+        assert!(ctx.any_popup_open() && app.thumbnail_ui.shown);
+        let strip = app.thumbnail_strip_rect().unwrap();
+        let at = pos2(strip.right() - 90.0, strip.center().y);
+        frame(&mut app, &ctx, &mut time, click(at));
+        assert!(!egui::Popup::is_any_open(&ctx));
+        for _ in 0..3 { frame(&mut app, &ctx, &mut time, vec![]); }
+        assert!(!ctx.any_popup_open());
+        assert!(app.thumbnail_ui.shown);
+        assert_eq!(app.folder.index, 0);
+    }
+
+    #[test]
+    fn issue15_toast_stays_put_as_bottom_controls_appear() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, true, 20);
+        let mut time = 0.0;
+        app.show_toast("test");
+        let mut at = |y| {
+            for _ in 0..6 {
+                time += 0.04;
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 700.0))), time: Some(time), events: vec![Event::PointerMoved(pos2(500.0, y))], ..Default::default() };
+                crate::ui::test_frame(&ctx, input, |ui| {
+                    app.canvas_ui(ui);
+                    app.chrome(ui.ctx());
+                    app.toast_ui(ui.ctx());
+                });
+            }
+            ctx.memory(|m| m.area_rect(egui::Id::new("toast"))).unwrap()
+        };
+        assert_eq!(at(300.0), at(690.0));
+    }
+
+    #[test]
+    fn issue15_repeated_right_clicks_reopen_the_menu() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, true, 20);
+        let mut time = 0.0;
+        for x in [150.0, 720.0, 150.0, 720.0] {
+            let pos = pos2(x, 120.0);
+            frame(&mut app, &ctx, &mut time, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(&mut app, &ctx, &mut time, vec![Event::PointerButton {
+                    pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE,
+                }]);
+            }
+            for _ in 0..3 { frame(&mut app, &ctx, &mut time, vec![]); }
+            assert!(app.menu_open && ctx.any_popup_open(), "menu at x={x}");
+            assert_eq!(app.menu_at, Some(pos - app.canvas.min));
+        }
+        frame(&mut app, &ctx, &mut time, click(pos2(50.0, 130.0)));
+        frame(&mut app, &ctx, &mut time, vec![]);
+        assert!(!app.menu_open && !ctx.any_popup_open());
+    }
+
+    #[test]
+    fn thumbnail_wheel_direction_is_independent_of_main_navigation() {
+        for reverse in [true, false] {
+            let ctx = egui::Context::default();
+            let mut app = app(&ctx, true, 100);
+            app.settings.reverse_thumbnail_scroll = reverse;
+            app.settings.reverse_navigation = !reverse;
+            app.folder.index = 50;
+            let mut time = 0.0;
+            for _ in 0..5 {
+                frame(&mut app, &ctx, &mut time, vec![Event::PointerMoved(pos2(500.0, 600.0))]);
+            }
+            let before = app.thumbnail_ui.offset;
+            frame(&mut app, &ctx, &mut time, vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -3.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE,
+            }]);
+            for _ in 0..5 { frame(&mut app, &ctx, &mut time, vec![]); }
+            assert!((app.thumbnail_ui.offset - before) * (if reverse { -1.0 } else { 1.0 }) > 0.0);
+            assert_eq!(app.folder.index, 50);
+        }
     }
 
     #[test]
@@ -489,12 +626,11 @@ mod tests {
         let mut frame = |app: &mut App, events| {
             time += 0.05;
             let input = RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(520.0, 300.0))), time: Some(time), events, ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| {
+            crate::ui::test_frame(&ctx, input, |ui| {
                 app.canvas_ui(ui);
                 app.chrome(ui.ctx());
                 app.flip_tick(ui.ctx());
             });
-            output.textures_delta.clear();
         };
         // At this height the existing left arrow's center falls inside thumbnail 1.
         let at = pos2(36.0, 150.0);

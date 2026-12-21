@@ -169,9 +169,13 @@ impl Guard {
     /// 否则在它卡住时再双击，也会用同一个接口再卡一次。
     pub fn load() -> Self {
         let mut state = read();
-        while classify(state.attempt.as_ref(), std::process::id(), now(), pid_alive) == Verdict::Concurrent {
+        // 系统时间可能回调，不能只靠启动记录里的 UNIX 时间限制等待。
+        let wait_start = std::time::Instant::now();
+        let mut verdict = classify(state.attempt.as_ref(), std::process::id(), now(), pid_alive);
+        while verdict == Verdict::Concurrent && wait_start.elapsed().as_secs() < HANG_SECS {
             std::thread::sleep(std::time::Duration::from_millis(100));
             state = read();
+            verdict = classify(state.attempt.as_ref(), std::process::id(), now(), pid_alive);
         }
         let version = env!("CARGO_PKG_VERSION");
         if state.version != version {
@@ -179,7 +183,7 @@ impl Guard {
         }
         let crash = std::fs::read_to_string(crash_path()).ok().and_then(|t| Crash::parse(&t));
         let crash_seen = crash.is_some();
-        if classify(state.attempt.as_ref(), std::process::id(), now(), pid_alive) == Verdict::Failed
+        if verdict != Verdict::Clean
             && let Some(a) = state.attempt.take()
         {
             let crash = crash.filter(|c| c.pid == a.pid);

@@ -2,11 +2,28 @@
 
 use std::sync::Arc;
 
-use super::{App, Dialog, Notice, Paste, PendingAction};
+use super::{After, App, Dialog, FileStamp, Notice, Paste, PendingAction};
 use crate::i18n::{fill, tr};
 use crate::save::{self, Format};
 use crate::settings::FitMode;
-use crate::viewer::view::{View, WHEEL_STEP, snap};
+use crate::viewer::view::{Transform, View, WHEEL_STEP, snap};
+
+/// 写入和重新解码期间，画面仍以旧图为基准。只保留最后一次 Ctrl+S 指定的方向。
+pub(super) struct RotationSave {
+    target: Transform,
+    queued: Option<Transform>,
+    after: Option<After>,
+    reloading: bool,
+}
+
+impl RotationSave {
+    /// 原图已按 target 保存，求新图到用户指定方向还差的变换（包括镜像）。
+    pub(super) fn remaining(&self, desired: Transform) -> Transform {
+        let from = save::exif_of(self.target);
+        let to = save::exif_of(desired);
+        (1..=8).map(save::transform_of).find(|&xf| save::compose(from, xf) == to).expect("八种方向对复合封闭")
+    }
+}
 
 pub(super) fn copy_message(result: Result<(), String>) -> String {
     match result {
@@ -168,7 +185,14 @@ impl App {
         });
     }
 
+    pub(super) fn deleting_current(&self) -> bool {
+        self.deleting.as_deref().is_some_and(|path| self.folder.current().is_some_and(|p| crate::viewer::folder::same_path(p, path)))
+    }
+
     pub(crate) fn request_delete(&mut self, forever: bool) {
+        if self.rotation_save.is_some() || self.deleting.is_some() {
+            return;
+        }
         let Some(c) = self.cur.as_ref().filter(|c| !c.clipboard) else { return };
         let path = c.path.clone();
         if forever || self.settings.confirm_delete {
@@ -178,28 +202,47 @@ impl App {
         }
     }
 
-    /// 先从列表里拿掉并显示下一张，再在后台删除
+    /// 后台删除成功后再换图。文件被占用或回收站操作取消时保留原图及其未保存的旋转。
     pub(crate) fn do_delete(&mut self, path: std::path::PathBuf, forever: bool) {
+        self.deleting = Some(path.clone());
+        self.spawn(move || {
+            let result = if forever { std::fs::remove_file(&path).map_err(|e| e.to_string()) } else { crate::platform::trash(&path) };
+            Some(Notice::Deleted { forever, result })
+        });
+    }
+
+    pub(super) fn delete_finished(&mut self, forever: bool, result: Result<(), String>) {
+        let current = self.deleting_current();
+        let Some(path) = self.deleting.take() else { return };
+        if let Err(e) = result {
+            self.show_toast(fill(tr().failed, &[&e]));
+            return;
+        }
         self.thumbnails.invalidate(&path);
-        if self.folder.current() == Some(path.as_path()) {
+        self.loader.forget(&path);
+        if current {
             self.view.xf = Default::default();
             self.folder.remove_current();
-            self.loader.forget(&path);
             self.show_current();
         }
-        self.spawn(move || {
-            let r = if forever { std::fs::remove_file(&path).map_err(|e| e.to_string()) } else { crate::platform::trash(&path) };
-            Some(Notice::Toast(match r {
-                Ok(()) if forever => tr().deleted.to_owned(),
-                Ok(()) if cfg!(target_os = "macos") => tr().trashed_mac.to_owned(),
-                Ok(()) => tr().trashed.to_owned(),
-                Err(e) => fill(tr().failed, &[&e]),
-            }))
+        // 若用户已翻页，只更新原目录的列表，避免跳回刚删除的文件。
+        if self.folder.dir() == path.parent() && (!current || self.folder.scanning()) {
+            self.folder.rescan(self.settings.order(), Some(self.ctx.clone()));
+        }
+        self.show_toast(if forever {
+            tr().deleted
+        } else if cfg!(target_os = "macos") {
+            tr().trashed_mac
+        } else {
+            tr().trashed
         });
     }
 
     /// 另存为；动图是导出当前帧（默认 PNG，文件名带帧号）
     pub(crate) fn save_as(&mut self) {
+        if self.rotation_save.is_some() || self.deleting_current() {
+            return;
+        }
         if self.defer_until_full(PendingAction::SaveAs) {
             return;
         }
@@ -248,28 +291,83 @@ impl App {
         });
     }
 
-    pub(crate) fn save_rotation(&mut self) {
+    pub(super) fn defer_for_rotation(&mut self, after: After) -> bool {
+        if let Some(save) = &mut self.rotation_save {
+            save.after = Some(after);
+        } else if self.needs_rotation_prompt() {
+            self.dialog = Some(Dialog::SaveRotation { after });
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn save_rotation(&mut self, after: Option<After>) {
+        if self.deleting_current() {
+            return;
+        }
+        if let Some(save) = &mut self.rotation_save {
+            save.queued = Some(self.view.xf);
+            return;
+        }
+        self.start_rotation_save(self.view.xf, after);
+    }
+
+    fn start_rotation_save(&mut self, target: Transform, after: Option<After>) {
         let Some(c) = self.cur.as_ref().filter(|c| !c.clipboard) else { return };
-        let (path, xf, opts) = (c.path.clone(), self.view.xf, super::decode_options(&self.settings));
+        let (path, opts) = (c.path.clone(), super::decode_options(&self.settings));
+        self.rotation_save = Some(RotationSave { target, queued: None, after, reloading: false });
         self.spawn(move || {
-            Some(match save::save_rotation(&path, xf, &opts) {
-                Ok(()) => saved(path),
-                Err(e) => Notice::Toast(fill(tr().failed, &[&e])),
-            })
+            let result = save::save_rotation(&path, target, &opts).map(|()| FileStamp::read(&path));
+            Some(Notice::RotationSaved(result))
         });
     }
 
-    /// 关闭窗口前保存：在界面线程上做完再退出。没存成时返回 false（不关窗口，提示原因，免得以为存了）
-    pub(crate) fn save_rotation_blocking(&mut self) -> bool {
-        let Some(c) = self.cur.as_ref().filter(|c| !c.clipboard) else { return true };
-        match save::save_rotation(&c.path, self.view.xf, &super::decode_options(&self.settings)) {
-            Ok(()) => true,
+    pub(super) fn rotation_saved(&mut self, result: Result<Option<FileStamp>, String>) {
+        let Some(save) = &mut self.rotation_save else { return };
+        match result {
+            Ok(stamp) => {
+                let Some(cur) = &self.cur else {
+                    self.rotation_save = None;
+                    return;
+                };
+                save.reloading = true;
+                let path = cur.path.clone();
+                self.remember_save(&path, stamp);
+                self.reload_current();
+            }
             Err(e) => {
+                self.rotation_save = None;
                 log::warn!("保存旋转失败：{e}");
                 self.show_toast(fill(tr().failed, &[&e]));
-                false
             }
         }
+    }
+
+    pub(super) fn finish_rotation_reload(&mut self, ctx: &egui::Context) {
+        if !self.rotation_save.as_ref().is_some_and(|s| s.reloading) {
+            return;
+        }
+        if self.current_info().is_none() {
+            if self.cur.as_ref().is_none_or(|c| c.loaded.is_some()) {
+                self.rotation_save = None;
+            }
+            return;
+        }
+        let save = self.rotation_save.take().unwrap();
+        if let Some(target) = save.queued.map(|xf| save.remaining(xf)) && !target.is_identity() {
+            self.start_rotation_save(target, save.after);
+            return;
+        }
+        self.show_toast(tr().saved);
+        if let Some(after) = save.after {
+            if self.needs_rotation_prompt() {
+                self.dialog = Some(Dialog::SaveRotation { after });
+            } else {
+                self.resume(after, ctx);
+            }
+        }
+        ctx.request_repaint();
     }
 
     pub(crate) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
@@ -521,5 +619,112 @@ mod tests {
         let dropped = save_as_meta(&info, false);
         assert!(dropped.exif.is_none());
         assert_eq!(dropped.icc.as_deref(), Some(&b"wide gamut"[..]), "the profile describes the pixels, so it stays");
+    }
+
+    #[test]
+    fn rotation_save_composes_every_exif_direction_pair() {
+        for first in 1..=8 {
+            for second in 1..=8 {
+                let save = RotationSave { target: save::transform_of(first), queued: None, after: None, reloading: false };
+                assert_eq!(save::compose(first, save.remaining(save::transform_of(second))), second);
+            }
+        }
+    }
+
+    #[test]
+    fn rapid_rotation_saves_apply_the_queued_transform_before_navigating() {
+        use std::time::{Duration, Instant};
+
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(1, Default::default(), 1 << 24), Default::default(), &ctx);
+        let source = image::RgbaImage::from_fn(37, 23, |x, y| image::Rgba([(x * 7) as u8, (y * 11) as u8, (x + y * 37) as u8, 255]));
+        let dir = std::env::temp_dir().join(format!("liteview-rapid-rotation-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("first.png");
+        let next = dir.join("next.png");
+        let bytes = save::encode(&source, Format::Png, 90).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::write(&next, bytes).unwrap();
+        app.folder.files = vec![path.clone(), next.clone()];
+        app.cur = Some(crate::app::Current {
+            path: path.clone(),
+            loaded: Some(Ok(Arc::new(crate::decode::decode_file(&path, &Default::default()).unwrap()))),
+            preview: None,
+            since: Instant::now(),
+            clipboard: false,
+        });
+        app.view.xf.rotate(true);
+        app.save_rotation(None);
+        app.save_rotation(None);
+        app.view.xf.rotate(true);
+        let desired = app.view.xf;
+        app.save_rotation(None);
+        assert_eq!(app.rotation_save.as_ref().and_then(|save| save.queued), Some(desired));
+        assert_eq!(app.navigate(1), crate::app::flip::Nav::Stopped);
+        assert!(app.dialog.is_none());
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while app.rotation_save.is_some() || app.current_info().is_none() {
+            assert!(Instant::now() < deadline, "rotation save did not finish");
+            app.poll_notices(&ctx);
+            app.poll_loader(&ctx);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.cur.as_ref().unwrap().path, next);
+        assert!(app.view.xf.is_identity());
+        assert_eq!(app.current_info().unwrap().width, source.width());
+        let saved = crate::decode::decode_file(&path, &Default::default()).unwrap();
+        assert_eq!(**saved.first_image(), save::apply_transform(&source, desired));
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(next).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn pasting_pixels_waits_for_the_unsaved_rotation_decision() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let image = |width| crate::decode::from_rgba(image::RgbaImage::new(width, 10), "PNG");
+        app.show_pasted(image(12));
+        app.cur.as_mut().unwrap().clipboard = false;
+        app.view.xf.rotate(true);
+        for width in [21, 34] {
+            app.tx.send(Notice::Paste(app.paste_epoch, Paste::Image(Box::new(image(width))))).unwrap();
+            app.poll_notices(&ctx);
+            assert!(app.needs_rotation_prompt());
+            assert_eq!(app.current_info().unwrap().width, 12);
+            let Some(Dialog::SaveRotation { after }) = app.dialog.take() else { panic!("missing prompt") };
+            if width == 34 {
+                app.resume(after, &ctx);
+            }
+        }
+        assert_eq!(app.current_info().unwrap().width, 34);
+        assert!(app.cur.as_ref().unwrap().clipboard);
+        assert!(app.view.xf.is_identity());
+    }
+
+    #[test]
+    fn delete_only_clears_the_current_image_and_rotation_on_success() {
+        let ctx = egui::Context::default();
+        let settings = crate::settings::Settings { ask_default_app: false, ..Default::default() };
+        let mut app = App::new(settings, crate::viewer::loader::Loader::new(0, Default::default(), 1 << 20), Default::default(), &ctx);
+        let path = std::path::PathBuf::from("still-here.png");
+        app.folder = crate::viewer::folder::Folder::single(path.clone());
+        app.cur = Some(crate::app::Current { path: path.clone(), loaded: None, preview: None, since: std::time::Instant::now(), clipboard: false });
+        app.deleting = Some(path.clone());
+        app.view.xf.rotate(true);
+        app.delete_finished(false, Err("locked".to_owned()));
+        assert_eq!(app.folder.current(), Some(path.as_path()));
+        assert_eq!(app.cur.as_ref().map(|current| current.path.as_path()), Some(path.as_path()));
+        assert_eq!(app.view.xf.rotation, 1);
+        assert!(app.deleting.is_none());
+
+        app.deleting = Some(path);
+        app.delete_finished(true, Ok(()));
+        assert!(app.folder.is_empty());
+        assert!(app.cur.is_none());
+        assert!(app.view.xf.is_identity());
     }
 }

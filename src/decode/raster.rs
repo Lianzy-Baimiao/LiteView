@@ -14,6 +14,36 @@ pub fn decode(data: &[u8], format: ImageFormat, opts: &Options) -> Result<Decode
     decode_while_active(data, format, opts, None)
 }
 
+/// 一些工具写出的 ICO 内嵌 RGB 或索引 PNG，image 的 ICO 解码器只接受 RGBA8。
+/// 与它一样优先选高位深、再选大尺寸。校验目录和 PNG 尺寸后，复用有预算限制的 PNG 解码。
+fn icon_png(data: &[u8]) -> Option<&[u8]> {
+    if !data.starts_with(&[0, 0, 1, 0]) { return None; }
+    let count = u16::from_le_bytes(data.get(4..6)?.try_into().ok()?) as usize;
+    let end = 6 + count * 16;
+    let side = |v: u8| if v == 0 { 256 } else { u32::from(v) };
+    let entry = data.get(6..end)?.as_chunks::<16>().0.iter().max_by_key(|e| {
+        (u16::from_le_bytes([e[6], e[7]]), side(e[0]) * side(e[1]))
+    })?;
+    let len = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
+    let start = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
+    if start < end { return None; }
+    let png = data.get(start..start.checked_add(len)?)?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.get(24..26)? == [8, 6] { return None; }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    (width == side(entry[0]) && height == side(entry[1])).then_some(png)
+}
+
+pub(super) fn reader<'a>(data: &'a [u8], format: ImageFormat, opts: &Options) -> ImageReader<Cursor<&'a [u8]>> {
+    let mut reader = if format == ImageFormat::Ico && let Some(png) = icon_png(data) {
+        ImageReader::with_format(Cursor::new(png), ImageFormat::Png)
+    } else {
+        ImageReader::with_format(Cursor::new(data), format)
+    };
+    reader.limits(opts.image_limits());
+    reader
+}
+
 pub(super) fn decode_while_active(data: &[u8], format: ImageFormat, opts: &Options, cancelled: Option<&AtomicBool>) -> Result<Decoded, Error> {
     if format == ImageFormat::Jpeg && crate::save::baseline_jpeg(data) {
         if let Some(decoded) = decode_jpeg(data, opts, cancelled)? {
@@ -24,10 +54,7 @@ pub(super) fn decode_while_active(data: &[u8], format: ImageFormat, opts: &Optio
             return Err(Error::Unsupported);
         }
     }
-    let mut reader = ImageReader::new(Cursor::new(data));
-    reader.set_format(format);
-    reader.limits(opts.image_limits());
-    let mut decoder = reader.into_decoder().map_err(img_error)?;
+    let mut decoder = reader(data, format, opts).into_decoder().map_err(img_error)?;
     let (w, h) = decoder.dimensions();
     // 按以前的路估（原始像素、转好方向的一份、RGBA 同时在内存里）：现在常见格式只要一份，这里估多了，
     // 但它只拦特别大的图，先不放宽

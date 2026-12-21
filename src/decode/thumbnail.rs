@@ -4,7 +4,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use image::metadata::Orientation;
-use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, RgbaImage};
 
 use super::{Error, Kind, Options, img_error};
 
@@ -130,11 +130,8 @@ fn first_frame(mut frames: image::Frames<'_>, bounds: [u32; 2], orientation: Ori
 fn raster(data: &[u8], format: ImageFormat, bounds: [u32; 2], opts: &Options) -> Result<RgbaImage, Error> {
     match format {
         ImageFormat::Gif => {
-            let mut d = image::codecs::gif::GifDecoder::new(Cursor::new(data)).map_err(img_error)?;
-            let (w, h) = d.dimensions();
-            opts.check_working(w, h, 20)?;
-            d.set_limits(opts.image_limits()).map_err(img_error)?;
-            return first_frame(d.into_frames(), bounds, Orientation::NoTransforms);
+            let (_, _, frames) = super::anim::gif_frames(data, opts)?;
+            return first_frame(frames, bounds, Orientation::NoTransforms);
         }
         ImageFormat::Png => {
             let mut d = image::codecs::png::PngDecoder::with_limits(Cursor::new(data), opts.image_limits()).map_err(img_error)?;
@@ -159,9 +156,7 @@ fn raster(data: &[u8], format: ImageFormat, bounds: [u32; 2], opts: &Options) ->
         ImageFormat::Hdr | ImageFormat::OpenExr | ImageFormat::Avif => return Err(Error::Unsupported),
         _ => {}
     }
-    let mut reader = ImageReader::with_format(Cursor::new(data), format);
-    reader.limits(opts.image_limits());
-    let mut decoder = reader.into_decoder().map_err(img_error)?;
+    let mut decoder = super::raster::reader(data, format, opts).into_decoder().map_err(img_error)?;
     let (w, h) = decoder.dimensions();
     // Source pixels and RGBA conversion can coexist. Rotate only the small output.
     opts.check_working(w, h, u64::from(decoder.color_type().bytes_per_pixel()) + 4)?;
@@ -215,6 +210,32 @@ mod tests {
         let mut bytes = Vec::new();
         image::codecs::png::PngEncoder::new(&mut bytes).write_image(image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8).unwrap();
         bytes
+    }
+
+    #[test]
+    fn rgb_png_icons_use_the_same_largest_entry_in_the_viewer_and_strip() {
+        let mut ico = vec![0, 0, 1, 0, 2, 0];
+        let mut payload = Vec::new();
+        for (size, rgb) in [(16, [13, 77, 35]), (256, [39, 55, 192])] {
+            let image = image::RgbImage::from_pixel(size, size, image::Rgb(rgb));
+            let start = payload.len();
+            image::codecs::png::PngEncoder::new(&mut payload).write_image(image.as_raw(), size, size, image::ExtendedColorType::Rgb8).unwrap();
+            ico.extend_from_slice(&[size as u8, size as u8, 0, 0, 1, 0, 24, 0]);
+            ico.extend_from_slice(&((payload.len() - start) as u32).to_le_bytes());
+            ico.extend_from_slice(&(38 + start as u32).to_le_bytes());
+        }
+        ico.extend(payload);
+        let decoded = crate::decode::decode_bytes(&ico, "ico", &options()).unwrap();
+        assert_eq!(decoded.info.format, "ICO");
+        assert_eq!(decoded.first_image().dimensions(), (256, 256));
+        let thumb = decode_bytes(&ico, "ico", [48, 48], &options()).unwrap();
+        for img in [decoded.first_image().as_ref(), &thumb] {
+            assert!(img.pixels().all(|p| p.0 == [39, 55, 192, 255]));
+        }
+        let tiny = Options { max_alloc: 1024, ..options() };
+        assert!(matches!(decode_bytes(&ico, "ico", [48, 48], &tiny), Err(Error::TooLarge { .. })));
+        ico[22] = 128;
+        assert!(decode_bytes(&ico, "ico", [48, 48], &options()).is_err());
     }
 
     #[test]

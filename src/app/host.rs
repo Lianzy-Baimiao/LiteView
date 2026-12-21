@@ -50,7 +50,6 @@ struct Running {
     app: App,
     info: ViewportInfo,
     actions: Vec<ActionRequested>,
-    pending: egui::TexturesDelta,
     screenshot: Option<egui::Event>,
     shown: bool,
     beginning: Instant,
@@ -94,8 +93,6 @@ struct Dock {
     region: Vec<(i32, i32, i32, i32)>,
     dirty: bool,
     next: Option<Instant>,
-    /// 还没交给显卡的纹理变化（egui 第一帧量大小时什么都不画，字体纹理也在那一帧，不能丢）
-    pending: egui::TexturesDelta,
     /// 上一帧里有输入框有焦点（比例弹出菜单）。点输入框时系统一般会把这个小窗口放到最前面，按键直接到它这里；
     /// 图片窗口还在最前面时，图片窗口收到的按键转给它
     typing: bool,
@@ -161,7 +158,6 @@ impl Dock {
             region: Vec::new(),
             dirty: true,
             next: None,
-            pending: Default::default(),
             typing: false,
             stray_since: None,
             release_at: None,
@@ -184,7 +180,7 @@ impl Dock {
         // 有输入框有焦点时 egui 给出输入法的位置
         self.typing = out.platform_output.ime.is_some();
         self.state.handle_platform_output(&self.window, out.platform_output);
-        self.pending.append(out.textures_delta);
+        self.painter.queue_textures(out.textures_delta);
         let ppp = out.pixels_per_point;
         let px = |r: egui::Rect| ((r.min.x * ppp).floor() as i32, (r.min.y * ppp).floor() as i32, (r.max.x * ppp).ceil() as i32, (r.max.y * ppp).ceil() as i32);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, DOCK_LAYOUT);
@@ -205,10 +201,9 @@ impl Dock {
             self.painter.resize([self.size.0 as u32, self.size.1 as u32]).map_err(|e| e.0)?;
             let prims = self.ctx.tessellate(out.shapes, ppp);
             let p = crate::ui::theme::palette(&self.ctx);
-            let delta = std::mem::take(&mut self.pending);
             let clear = if self.float { [0.0; 4] } else { p.floating.to_normalized_gamma_f32() };
             let shot = app.dock_shot().take();
-            let image = self.painter.paint(clear, ppp, &prims, &delta, shot.is_some()).map_err(|e| e.0)?;
+            let image = self.painter.paint(clear, ppp, &prims, shot.is_some()).map_err(|e| e.0)?;
             if let (Some(path), Some(img)) = (shot, image) {
                 crate::devtools::save_shot(&path, &img);
                 log::info!("小窗口 {path}：透明 {}，菜单往上 {}，工具栏 {:?}，大小 {:?}，上次放在 {:?}，几块 {:?}", self.float, self.up, self.bar, self.size, self.rect, self.parts);
@@ -229,7 +224,6 @@ struct SettingsWin {
     hwnd: isize,
     dirty: bool,
     next: Option<Instant>,
-    pending: egui::TexturesDelta,
     shown: bool,
     title: String,
     /// 上次跟着图片窗口换主题时的深浅、强调色
@@ -272,7 +266,7 @@ impl SettingsWin {
         crate::ui::theme::install(&ctx);
         let mut state = egui_winit::State::new(ctx.clone(), ViewportId::ROOT, event_loop, Some(window.scale_factor() as f32), event_loop.system_theme(), Some(painter.max_texture_side));
         state.init_accesskit(event_loop, &window, proxy.clone());
-        Ok(Self { window, painter, state, ctx, hwnd: h.0 as isize, dirty: true, next: None, pending: Default::default(), shown: false, title, look: None })
+        Ok(Self { window, painter, state, ctx, hwnd: h.0 as isize, dirty: true, next: None, shown: false, title, look: None })
     }
 
     /// 画一帧；返回 true = 要关掉（按了 Esc）
@@ -299,16 +293,15 @@ impl SettingsWin {
         let mut close = false;
         let out = self.ctx.run_ui(raw, |_| close = app.settings_window_ui(&ctx));
         self.state.handle_platform_output(&self.window, out.platform_output);
-        self.pending.append(out.textures_delta);
+        self.painter.queue_textures(out.textures_delta);
         self.next = out.viewport_output.get(&ViewportId::ROOT).and_then(|v| Instant::now().checked_add(v.repaint_delay));
         let size = self.window.inner_size();
         if size.width > 0 && size.height > 0 {
             self.painter.resize([size.width, size.height]).map_err(|e| e.0)?;
             let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
-            let delta = std::mem::take(&mut self.pending);
             let clear = self.ctx.global_style().visuals.window_fill.to_normalized_gamma_f32();
             let shot = app.take_settings_shot();
-            let image = self.painter.paint(clear, out.pixels_per_point, &prims, &delta, shot.is_some()).map_err(|e| e.0)?;
+            let image = self.painter.paint(clear, out.pixels_per_point, &prims, shot.is_some()).map_err(|e| e.0)?;
             if let (Some(path), Some(img)) = (shot, image) {
                 crate::devtools::save_shot(&path, &img);
             }
@@ -499,7 +492,6 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             app,
             info,
             actions: Vec::new(),
-            pending: Default::default(),
             screenshot: None,
             shown: false,
             beginning: Instant::now(),
@@ -536,7 +528,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             self.close = true;
         }
         r.state.handle_platform_output(&r.window, out.platform_output);
-        r.pending.append(out.textures_delta);
+        r.painter.queue_textures(out.textures_delta);
         let size = r.window.inner_size();
         // 最小化时窗口是 0×0：只让逻辑往前走，不画（纹理变化攒着，下次一起交）
         if size.width > 0 && size.height > 0 {
@@ -550,12 +542,11 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
                 }
                 _ => true,
             });
-            let delta = std::mem::take(&mut r.pending);
             // 透出桌面时清成全透明（画布没画背景）；DWM 的圆角、细边框跟着换
             let see_through = r.app.see_through && r.painter.composited();
             sync_shadow(r);
             let clear = if see_through { [0.0; 4] } else { r.app.background() };
-            let image = r.painter.paint(clear, out.pixels_per_point, &prims, &delta, !shots.is_empty()).map_err(|e| e.0)?;
+            let image = r.painter.paint(clear, out.pixels_per_point, &prims, !shots.is_empty()).map_err(|e| e.0)?;
             // 窗口变好大小后按新大小画出了一帧：回到拉伸铺满（缓冲区和窗口一样大时两种一样）
             if r.held == Held::Applied {
                 r.painter.hold_content(None);
