@@ -1,0 +1,31 @@
+MIT 授權條款（繁體中文譯文，以下方英文原文為準）
+
+著作權所有 © 2026 Lianzy-Baimiao
+
+特此免費授予任何取得本軟體及相關文件（以下統稱「軟體」）副本的人不受限制地處置本軟體的權利，包括但不限於使用、複製、修改、合併、發布、散布、再授權及出售本軟體副本的權利，以及允許取得本軟體的人行使上述權利，條件如下：
+
+本軟體的所有副本或實質部分均須保留上述著作權聲明及本授權聲明。
+
+本軟體依「現狀」提供，不附帶任何明示或默示的擔保，包括但不限於適售性、特定用途適用性及不侵權的擔保。在任何情況下，對於因本軟體、使用本軟體或與本軟體有關的其他行為所生或與之相關的任何索賠、損害或其他責任，無論基於契約、侵權或其他事由，作者或著作權人均不負責。
+
+MIT License
+
+Copyright (c) 2026 Lianzy-Baimiao
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

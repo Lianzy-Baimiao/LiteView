@@ -110,6 +110,12 @@ try {
     Install-Test $PreviousInstaller $true
     Assert-AssocNotice $mark 'changed' 'First install did not tell Explorer about the new file types.'
     Assert-True ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -eq '0.0.0') 'Prior fixture version not installed.'
+    # Simulate an older installer that recorded a different language. The actual
+    # upgrade wizard must follow the Windows UI even when that value exists.
+    $previousLanguage = if ((Get-UICulture).TwoLetterISOLanguageName -eq 'zh') { 'english' } else { 'zhCN' }
+    Set-ItemProperty -LiteralPath $uninstallKey -Name 'Inno Setup: Language' -Value $previousLanguage
+    python -X utf8 (Join-Path $PSScriptRoot 'check_installer_language.py') $Installer
+    Assert-True ($LASTEXITCODE -eq 0) 'Installer language regression.'
     Assert-True ((Get-OpenCommand) -eq ('"' + (Join-Path $app 'LiteView.exe') + '" "%1"')) 'Installed association not registered.'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../tests/fixtures/animation.png') -Destination (Join-Path $app 'user-image.png')
     $photoHash = (Get-FileHash -LiteralPath (Join-Path $app 'user-image.png')).Hash

@@ -20,7 +20,10 @@ OutputDir=..\dist
 OutputBaseFilename=LiteView-v{#AppVersion}-windows-x64-setup
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\LiteView.exe
-LicenseFile=..\LICENSE
+; Older installers always recorded English, even on Chinese Windows.
+UsePreviousLanguage=no
+LanguageDetectionMethod=uilanguage
+ShowLanguageDialog=no
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -29,11 +32,19 @@ CloseApplications=yes
 ; registration actually changed. An upgrade over the same build then leaves Explorer and its icon cache alone.
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+; The first language is the fallback. Ship both Chinese translations with the script.
+Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "..\LICENSE"
+Name: "zhCN"; MessagesFile: "languages\ChineseSimplified.isl"; LicenseFile: "languages\MIT.zh-CN.txt"
+Name: "zhTW"; MessagesFile: "languages\ChineseTraditional.isl"; LicenseFile: "languages\MIT.zh-TW.txt"
+
+[CustomMessages]
+english.RegisterImages=Register supported image types (does not change defaults)
+zhCN.RegisterImages=将 LiteView 添加到图片的“打开方式”菜单（保留默认应用）
+zhTW.RegisterImages=將 LiteView 加入圖片的「開啟檔案」選單（保留預設應用程式）
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "associate"; Description: "Register supported image types (does not change defaults)"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "associate"; Description: "{cm:RegisterImages}"
 
 [Files]
 Source: "{#BinaryDir}\LiteView.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -51,7 +62,7 @@ Name: "{autodesktop}\LiteView"; Filename: "{app}\LiteView.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\LiteView.exe"; Parameters: "--register"; Tasks: associate; Flags: runhidden waituntilterminated
-Filename: "{app}\LiteView.exe"; Description: "Launch LiteView"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\LiteView.exe"; Description: "{cm:LaunchProgram,LiteView}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\LiteView.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterLiteView"; Check: OwnsRegistration
