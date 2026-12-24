@@ -131,7 +131,7 @@ fn tiff<R: Read + Seek>(r: &mut R) -> Option<[f32; 2]> {
         let mut v = [0u8; 8];
         r.read_exact(&mut v).ok()?;
         let (num, den) = (u32_at(&v[0..4]), u32_at(&v[4..8]));
-        (den > 0 && num > 0).then(|| num as f32 / den as f32)
+        (den > 0 && num > 0).then_some(num as f32 / den as f32)
     };
     let (x, y) = (rational(xr?)?, rational(yr?)?);
     match unit {

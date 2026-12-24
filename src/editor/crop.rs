@@ -24,7 +24,7 @@ impl Ratio {
         match self {
             Self::Free => None,
             Self::Custom([x, y]) => Some(x.max(1) as f32 / y.max(1) as f32),
-            Self::Original => (w > 0 && h > 0).then(|| w as f32 / h as f32),
+            Self::Original => (w > 0 && h > 0).then_some(w as f32 / h as f32),
             Self::Square => Some(1.0),
             Self::Photo => Some(3.0 / 2.0),
             Self::PhotoPortrait => Some(2.0 / 3.0),

@@ -215,7 +215,7 @@ fn layout_rows(g: &egui::Galley, off: Vec2, k: f32) -> Vec<(String, f32, f32)> {
         .filter_map(|row| {
             let first = row.row.glyphs.first()?;
             let text: String = row.row.glyphs.iter().map(|g| g.chr).collect();
-            (!text.trim().is_empty()).then(|| (text, (off.x + row.pos.x + first.pos.x) / k, (off.y + row.pos.y + first.pos.y) / k))
+            (!text.trim().is_empty()).then_some((text, (off.x + row.pos.x + first.pos.x) / k, (off.y + row.pos.y + first.pos.y) / k))
         })
         .collect()
 }
