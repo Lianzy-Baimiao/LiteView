@@ -2,6 +2,13 @@
 
 各版本用户能看到的变化，新的在前。完整的发布说明（下载、校验、已知限制）见各版本的 [GitHub Release](https://github.com/Lianzy-Baimiao/LiteView/releases)。发新版时加到这里最上面；README 只放这个文件的链接。
 
+## [v1.21.2](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.21.2)（2026-12-24）
+
+作者：lianzy
+
+- **修复 Windows 拖动窗口卡顿**。移动窗口时不再触发冗余重绘，避免了高刷新率显示器和高回报率鼠标下因省电帧率休眠与垂直同步阻塞拖窗循环的问题。移动结束后仍正常保存窗口位置，无边框模式的外置工具栏也会同步跟随。
+- **优化拖动边缘改大小的跟手度**。改大小同步重绘时跳过帧率限制休眠与垂直同步阻塞，并消除系统重复触发的冗余绘制。
+
 ## [v1.21.1](https://github.com/Lianzy-Baimiao/LiteView/releases/tag/v1.21.1)（2026-12-21）
 
 作者：lianzy

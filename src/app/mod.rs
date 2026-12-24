@@ -773,20 +773,21 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
             }
         }
-        ctx.input(|i| {
-            let vp = i.viewport();
-            self.fullscreen = vp.fullscreen.unwrap_or(false);
-            let maximized = vp.maximized.unwrap_or(false);
-            self.settings.window.maximized = maximized;
-            if !maximized && !self.fullscreen && self.grown.is_none() {
-                if let Some(r) = vp.outer_rect {
-                    self.settings.window.pos = Some([r.min.x, r.min.y]);
-                }
-                if let Some(r) = vp.inner_rect {
-                    self.settings.window.size = Some([r.width(), r.height()]);
-                }
+        ctx.input(|i| self.record_viewport(i.viewport()));
+    }
+
+    pub(crate) fn record_viewport(&mut self, vp: &egui::ViewportInfo) {
+        self.fullscreen = vp.fullscreen.unwrap_or(false);
+        let maximized = vp.maximized.unwrap_or(false);
+        self.settings.window.maximized = maximized;
+        if !maximized && !self.fullscreen && self.grown.is_none() {
+            if let Some(r) = vp.outer_rect {
+                self.settings.window.pos = Some([r.min.x, r.min.y]);
             }
-        });
+            if let Some(r) = vp.inner_rect {
+                self.settings.window.size = Some([r.width(), r.height()]);
+            }
+        }
     }
 }
 
@@ -837,7 +838,7 @@ impl eframe::App for EframeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.0.frame(ui, None);
+        self.0.frame(ui, None, true);
     }
 
     fn on_exit(&mut self) {
@@ -883,8 +884,8 @@ impl App {
         self.script.settings_shot.is_some()
     }
 
-    /// 一帧界面。hwnd：Windows 的窗口句柄（标题栏颜色、图标、刷新率用）
-    pub(crate) fn frame(&mut self, ui: &mut egui::Ui, hwnd: Option<isize>) {
+    /// 一帧界面。hwnd：Windows 的窗口句柄（标题栏颜色、图标、刷新率用）；pace：是否按省电帧率限制休眠（WM_SIZE 同步改大小时不睡）
+    pub(crate) fn frame(&mut self, ui: &mut egui::Ui, hwnd: Option<isize>, pace: bool) {
         let profile_start = self.frame_profile.as_ref().map(|_| Instant::now());
         let ctx = ui.ctx().clone();
         #[cfg(windows)]
@@ -964,7 +965,11 @@ impl App {
         if let (Some(profile), Some(start)) = (&mut self.frame_profile, profile_start) {
             profile.record(start);
         }
-        self.pacer.pace(self.settings.frame_cap, || refresh_hz(hwnd));
+        if pace {
+            self.pacer.pace(self.settings.frame_cap, || refresh_hz(hwnd));
+        } else {
+            self.pacer.reset();
+        }
     }
 
     /// 等待所有另存为任务结束，再交给编辑和旋转的关闭确认。

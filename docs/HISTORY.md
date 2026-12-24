@@ -4,6 +4,12 @@
 
 从 `TODO.md` 移出来的已完成事项，按时间从新到旧。里面的数字和结论都是当时的版本与环境（例如 M0 时 Windows 还用 wgpu，v1.2.0 起改用 Direct3D 11），不代表现状。用户能看到的变化见 [更新日志](CHANGELOG.md) 与各版本的 GitHub Release 说明。
 
+## 2026-12-24 Windows 拖动与缩放窗口流畅度修复（v1.21.2）
+
+- 定位 Windows 拖动窗口卡顿根因：`egui-winit` 在 `WindowEvent::Moved` 返回 `repaint: true`，导致每次 `WM_WINDOWPOSCHANGED` 触发完整 D3D11 重绘，并在 UI 线程叠加省电帧率限制器的 `std::thread::sleep` 与 `Present(1, 0)` 垂直同步等待，阻塞系统模态拖窗循环；同时 `WM_SIZE` 同步改大小也因 `CS_HREDRAW | CS_VREDRAW` 引发冗余双倍重绘与休眠阻塞。
+- 纯移动窗口时（非无边框临时扩窗）跳过主窗口和设置窗口的冗余重绘，改为在 `about_to_wait` 与 `exiting` 同步窗口位置，并在外置工具栏可见时发轻量 `UserEvent::Wake` 保持跟随；`WM_SIZE` 同步改大小跳过省电休眠、使用 `Present(0, 0)` 并跳过紧随其后的冗余 `WM_PAINT`。
+- Windows 11 160 Hz 实测：500 Hz 200 步移动耗时从 2477.6 ms（201 帧）降至 400.1 ms（0 移动帧），160 Hz 30 步改大小从 766.3 ms 降至 187.6 ms；覆盖移动保存位置、最小化/最大化关闭、无边框外置工具栏跟随、信息面板临时扩窗、设置窗口、GIF 动图播放和改大小截图共 7 项真窗口回归测试与 WARP 软件渲染验证。
+
 ## 2026-12-21 Windows 安装向导中文支持（v1.21.1）
 
 - v1.21.0 正式安装包仅包含英语。随安装脚本提供简体、繁体中文消息和 MIT 许可译文，按 Windows 显示语言选择，升级时忽略以往安装记录的语言。

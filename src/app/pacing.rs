@@ -53,6 +53,11 @@ pub struct Pacer {
 }
 
 impl Pacer {
+    /// 同步改大小等不由省电节拍控制的帧：清掉上一帧的时间线，避免紧接着的下一帧误睡
+    pub fn reset(&mut self) {
+        self.due = None;
+    }
+
     /// 每帧画完界面、交给显卡之前调用；refresh 取显示器刷新率（每秒最多查一次）
     pub fn pace(&mut self, cap: FrameCap, refresh: impl FnOnce() -> Option<f32>) {
         let now = Instant::now();
@@ -124,5 +129,14 @@ mod tests {
         // 很久没画（静止后又动）：马上画，从现在重新排
         let late = t0 + Duration::from_secs(5);
         assert_eq!(schedule(Some(next), late, step), (Duration::ZERO, late + step));
+    }
+
+    #[test]
+    fn resetting_the_pacer_clears_its_scheduled_deadline() {
+        let mut pacer = Pacer::default();
+        pacer.pace(FrameCap::Auto, || Some(160.0));
+        assert!(pacer.due.is_some());
+        pacer.reset();
+        assert!(pacer.due.is_none());
     }
 }

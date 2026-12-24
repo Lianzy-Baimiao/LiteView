@@ -271,6 +271,15 @@ impl Painter {
 
     /// 画一帧并显示。screenshot = 显示前把画面读回来（开发脚本截图用）
     pub fn paint(&mut self, clear: [f32; 4], ppp: f32, prims: &[ClippedPrimitive], screenshot: bool) -> Result<Option<ColorImage>, Lost> {
+        self.paint_inner(clear, ppp, prims, screenshot, true)
+    }
+
+    /// 拖动改大小时同步画一帧：不等垂直同步（DWM 合成下翻转模型不会撕裂），避免阻塞系统的改大小循环
+    pub fn paint_immediate(&mut self, clear: [f32; 4], ppp: f32, prims: &[ClippedPrimitive], screenshot: bool) -> Result<Option<ColorImage>, Lost> {
+        self.paint_inner(clear, ppp, prims, screenshot, false)
+    }
+
+    fn paint_inner(&mut self, clear: [f32; 4], ppp: f32, prims: &[ClippedPrimitive], screenshot: bool, vsync: bool) -> Result<Option<ColorImage>, Lost> {
         for (id, deltas) in std::mem::take(&mut self.pending.set) {
             for d in deltas {
                 self.set_texture(id, &d);
@@ -279,7 +288,7 @@ impl Painter {
         self.upload_buffer = None;
         self.draw(clear, ppp, prims).map_err(lost)?;
         let shot = if screenshot { self.capture().map_err(lost)? } else { None };
-        let hr = unsafe { self.swap.Present(1, DXGI_PRESENT(0)) };
+        let hr = unsafe { self.swap.Present(u32::from(vsync), DXGI_PRESENT(0)) };
         if !self.pending.free.is_empty() {
             for id in self.pending.free.drain() {
                 self.textures.remove(&id);

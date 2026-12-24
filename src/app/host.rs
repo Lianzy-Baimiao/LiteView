@@ -25,6 +25,8 @@ const CASCADE_STEP: f64 = 32.0;
 pub enum UserEvent {
     RequestRepaint { when: Instant, pass: u64 },
     AccessKit(accesskit_winit::Event),
+    /// 唤醒事件循环跑一次 about_to_wait（不触发主窗口重绘），供外置工具栏跟上纯移动后的主窗口
+    Wake,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -60,6 +62,10 @@ struct Running {
     settings_win: Option<SettingsWin>,
     /// 窗口为菜单、对话框临时变大 / 变回去：上一帧不拉伸、按比例放好了，等这一轮消息处理完再改窗口（画刷的改动先生效）
     held: Held,
+    /// 窗口移动过但还没刷新记录的位置（纯移动时不重绘，拖动结束后或退出前补同步）
+    moved: bool,
+    /// 刚在 WM_SIZE（Resized）里同步画过这一尺寸：紧跟着因 CS_HREDRAW | CS_VREDRAW 来的冗余 WM_PAINT 不用重画
+    resized_painted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,8 +275,8 @@ impl SettingsWin {
         Ok(Self { window, painter, state, ctx, hwnd: h.0 as isize, dirty: true, next: None, shown: false, title, look: None })
     }
 
-    /// 画一帧；返回 true = 要关掉（按了 Esc）
-    fn paint(&mut self, app: &mut App) -> Result<bool, String> {
+    /// 画一帧；返回 true = 要关掉（按了 Esc）。immediate = WM_SIZE 同步改大小，不等垂直同步
+    fn paint(&mut self, app: &mut App, immediate: bool) -> Result<bool, String> {
         // 跟着图片窗口的深浅色和强调色
         let main = app.ctx.clone();
         let look = (main.theme() == egui::Theme::Dark, app.settings.accent);
@@ -301,7 +307,12 @@ impl SettingsWin {
             let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
             let clear = self.ctx.global_style().visuals.window_fill.to_normalized_gamma_f32();
             let shot = app.take_settings_shot();
-            let image = self.painter.paint(clear, out.pixels_per_point, &prims, shot.is_some()).map_err(|e| e.0)?;
+            let image = if immediate {
+                self.painter.paint_immediate(clear, out.pixels_per_point, &prims, shot.is_some())
+            } else {
+                self.painter.paint(clear, out.pixels_per_point, &prims, shot.is_some())
+            }
+            .map_err(|e| e.0)?;
             if let (Some(path), Some(img)) = (shot, image) {
                 crate::devtools::save_shot(&path, &img);
             }
@@ -499,14 +510,18 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             dock_failed: false,
             settings_win: None,
             held: Held::None,
+            moved: false,
+            resized_painted: false,
         });
         self.next_repaint = Some(Instant::now());
         Ok(())
     }
 
-    /// 跑一帧界面并画出来（与 eframe 的 run_ui_and_paint 同样的顺序）。返回 Err 时要退出
-    fn paint(&mut self) -> Result<(), String> {
+    /// 跑一帧界面并画出来（与 eframe 的 run_ui_and_paint 同样的顺序）。返回 Err 时要退出。
+    /// immediate = WM_SIZE 同步改大小：跳过省电休眠和垂直同步阻塞，并清掉 CS_HREDRAW 留下的无效区
+    fn paint(&mut self, immediate: bool) -> Result<(), String> {
         let Some(r) = &mut self.running else { return Ok(()) };
+        r.moved = false;
         egui_winit::update_viewport_info(&mut r.info, &r.ctx, &r.window, false);
         let mut raw = r.state.take_egui_input(&r.window);
         raw.time = Some(r.beginning.elapsed().as_secs_f64());
@@ -519,7 +534,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
         let hwnd = hwnd(&r.window).map(|h| h.0 as isize);
         let app = &mut r.app;
         let started = Instant::now();
-        let out = r.ctx.run_ui(raw, |ui| app.frame(ui, hwnd));
+        let out = r.ctx.run_ui(raw, |ui| app.frame(ui, hwnd, !immediate));
         r.info.events.clear();
         // 下一帧按这一帧要的时间排（帧里所有重绘请求取最早的）；之前排下的时间已经由这一帧画过了
         let delay = out.viewport_output.get(&ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
@@ -546,7 +561,13 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             let see_through = r.app.see_through && r.painter.composited();
             sync_shadow(r);
             let clear = if see_through { [0.0; 4] } else { r.app.background() };
-            let image = r.painter.paint(clear, out.pixels_per_point, &prims, !shots.is_empty()).map_err(|e| e.0)?;
+            let image = if immediate {
+                r.painter.paint_immediate(clear, out.pixels_per_point, &prims, !shots.is_empty())
+            } else {
+                r.painter.paint(clear, out.pixels_per_point, &prims, !shots.is_empty())
+            }
+            .map_err(|e| e.0)?;
+            r.resized_painted = immediate;
             // 窗口变好大小后按新大小画出了一帧：回到拉伸铺满（缓冲区和窗口一样大时两种一样）
             if r.held == Held::Applied {
                 r.painter.hold_content(None);
@@ -650,7 +671,10 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
         for _ in 0..2 {
             if d.dirty || r.app.dock_shot().is_some() || d.next.is_some_and(|t| Instant::now() >= t) {
                 match d.paint(&mut r.app) {
-                    Ok(true) => r.window.request_redraw(),
+                    Ok(true) => {
+                        r.resized_painted = false;
+                        r.window.request_redraw();
+                    }
                     Ok(false) => {}
                     Err(e) => log::warn!("浮动工具栏画不出来：{e}"),
                 }
@@ -726,7 +750,7 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
                 Err(e) => {
                     log::warn!("设置窗口建不起来，画在图片窗口里：{e}");
                     r.app.settings_window_failed = true;
-                    r.window.request_redraw();
+                    request_main_redraw(r);
                     return;
                 }
             }
@@ -740,9 +764,10 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             w.dirty = true;
         }
         if w.dirty || w.next.is_some_and(|t| Instant::now() >= t) {
-            match w.paint(&mut r.app) {
+            match w.paint(&mut r.app, false) {
                 Ok(true) => {
                     r.app.close_settings();
+                    r.resized_painted = false;
                     r.window.request_redraw();
                 }
                 Ok(false) => {}
@@ -754,8 +779,16 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
         }
     }
 
-    fn paint_or_exit(&mut self, event_loop: &ActiveEventLoop) {
-        if let Err(e) = self.paint() {
+    fn sync_moved(&mut self) {
+        let Some(r) = &mut self.running else { return };
+        if std::mem::take(&mut r.moved) {
+            egui_winit::update_viewport_info(&mut r.info, &r.ctx, &r.window, false);
+            r.app.record_viewport(&r.info);
+        }
+    }
+
+    fn paint_or_exit(&mut self, event_loop: &ActiveEventLoop, immediate: bool) {
+        if let Err(e) = self.paint(immediate) {
             log::error!("画图失败：{e}");
             self.outcome = Some(Outcome::Failed(e));
             event_loop.exit();
@@ -763,6 +796,22 @@ impl<F: FnOnce(&egui::Context) -> App> Host<'_, F> {
             event_loop.exit();
         }
     }
+}
+
+/// 标记需要重绘主窗口（清掉刚做完 Resized 同步绘制的跳过标记）
+fn request_main_redraw(r: &mut Running) {
+    r.resized_painted = false;
+    r.window.request_redraw();
+}
+
+/// 窗口纯移动（大小与缩放都没变）时由 DWM 直接合成，不需要触发 WM_PAINT 重绘；
+/// 否则拖动窗口期间每次 WM_WINDOWPOSCHANGED 都会引发重绘并阻塞系统的拖窗循环。
+/// 无边框小窗口为菜单 / 对话框临时变大着时除外（`sync_grown_box` 要检测窗口被系统挪走）。
+fn needs_repaint_on_event(event: &WindowEvent, egui_repaint: bool, grown: bool) -> bool {
+    if matches!(event, WindowEvent::Moved(_)) && !grown {
+        return false;
+    }
+    egui_repaint
 }
 
 impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_, F> {
@@ -784,16 +833,18 @@ impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_
             match event {
                 WindowEvent::CloseRequested => {
                     r.app.close_settings();
+                    r.resized_painted = false;
                     r.window.request_redraw();
                 }
                 WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
                     let _ = w.state.on_window_event(&w.window, &event);
-                    if let Err(e) = w.paint(&mut r.app) {
+                    if let Err(e) = w.paint(&mut r.app, true) {
                         log::warn!("设置窗口画不出来：{e}");
                     }
                 }
                 _ => {
-                    if w.state.on_window_event(&w.window, &event).repaint || matches!(event, WindowEvent::RedrawRequested) {
+                    let repaint = needs_repaint_on_event(&event, w.state.on_window_event(&w.window, &event).repaint, false);
+                    if repaint || matches!(event, WindowEvent::RedrawRequested) {
                         w.dirty = true;
                     }
                 }
@@ -830,7 +881,11 @@ impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_
         let mut paint_now = false;
         match &event {
             WindowEvent::RedrawRequested => {
-                self.paint_or_exit(event_loop);
+                let due = self.next_repaint.is_some_and(|t| Instant::now() >= t);
+                if std::mem::take(&mut r.resized_painted) && !due && r.state.egui_input().events.is_empty() {
+                    return;
+                }
+                self.paint_or_exit(event_loop, false);
                 return;
             }
             // 用户拖动改变大小时要在这里同步画，否则系统合成器会拉伸旧画面、闪烁（eframe 同样）
@@ -842,23 +897,32 @@ impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_
                 }
                 paint_now = true;
             }
+            WindowEvent::Moved(_) => {
+                let first = !std::mem::replace(&mut r.moved, true);
+                if first && r.dock.as_ref().is_some_and(|d| d.rect.is_some()) {
+                    let _ = self.proxy.send_event(UserEvent::Wake);
+                }
+            }
             WindowEvent::CloseRequested => {
                 if self.close {
                     event_loop.exit();
                     return;
                 }
+                r.resized_painted = false;
                 r.info.events.push(egui::ViewportEvent::Close);
                 r.ctx.request_repaint();
             }
             _ => {}
         }
-        let Running { window, state, .. } = r;
+        let grown = r.app.grown.is_some();
+        let Running { window, state, resized_painted, .. } = r;
         let response = state.on_window_event(window, &event);
         if self.close {
             event_loop.exit();
         } else if paint_now {
-            self.paint_or_exit(event_loop);
-        } else if response.repaint {
+            self.paint_or_exit(event_loop, true);
+        } else if needs_repaint_on_event(&event, response.repaint, grown) {
+            *resized_painted = false;
             window.request_redraw();
         }
     }
@@ -893,14 +957,19 @@ impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_
                 }
                 accesskit_winit::WindowEvent::ActionRequested(req) => {
                     r.state.on_accesskit_action_request(req);
-                    r.window.request_redraw();
+                    request_main_redraw(r);
                 }
                 accesskit_winit::WindowEvent::AccessibilityDeactivated => r.ctx.disable_accesskit(),
             },
+            UserEvent::Wake => {}
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_moved();
+        if let Some(r) = &mut self.running {
+            r.resized_painted = false;
+        }
         // 画刷的改动随这一轮消息提交了：现在改窗口大小（之后的 Resized 按新大小画）
         if let Some(r) = &mut self.running
             && let Held::Pending(rect) = r.held
@@ -916,12 +985,12 @@ impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_
             && Instant::now() >= t
         {
             self.next_repaint = None;
-            if let Some(r) = &self.running {
+            if let Some(r) = &mut self.running {
                 // 最小化 / 还没显示的窗口收不到 RedrawRequested：直接跑这一帧
                 if r.window.is_minimized() == Some(true) || !r.shown {
-                    self.paint_or_exit(event_loop);
+                    self.paint_or_exit(event_loop, false);
                 } else {
-                    r.window.request_redraw();
+                    request_main_redraw(r);
                 }
             }
         }
@@ -932,8 +1001,27 @@ impl<F: FnOnce(&egui::Context) -> App> ApplicationHandler<UserEvent> for Host<'_
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.sync_moved();
         if let Some(r) = &mut self.running {
             r.app.exit();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_a_window_does_not_force_redraw_unless_temporarily_grown() {
+        let moved = WindowEvent::Moved(winit::dpi::PhysicalPosition::new(320, 180));
+        assert!(!needs_repaint_on_event(&moved, true, false));
+        assert!(!needs_repaint_on_event(&moved, false, false));
+        assert!(needs_repaint_on_event(&moved, true, true));
+        assert!(!needs_repaint_on_event(&moved, false, true));
+
+        let focused = WindowEvent::Focused(true);
+        assert!(needs_repaint_on_event(&focused, true, false));
+        assert!(!needs_repaint_on_event(&focused, false, false));
     }
 }
