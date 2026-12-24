@@ -4,6 +4,14 @@
 
 状态：2026-10-18 已核实 LiteView **通过微软认证**，用户随后自行点击“立即发布”。2026-10-22 经用户同意，已从 Microsoft Store 实际安装 **1.0.0.0 / SignatureKind=Store**，确认本机所在市场已能交付；完成测试后已卸载。不重复送审或点击发布，不据此宣称所有市场搜索收录均已完成。IARC 正式证书/ID 仍待独立核对。2026-10-30：1.7.0.0 已上架，CN、US、JP、DE、GB 五个市场都能查到、能搜到，年龄分级已显示（见 1.7.0.0 一节）；IARC 证书编号仍要在 Partner Center 核对。
 
+## 1.21.2.0 更新（2026-12-25 提交认证）
+
+- 从[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/51608285216)的 `Store-submission-x64` 取得 `LiteView-store-1.21.2.0-x64.msix`，SHA-256 为 `846dc1a76c71b8a91455defac3680b0120214b68887f3a1ab05c141a0efe2065`。
+- 核对了 `ice.LiteView` / `CN=56079E3F-5861-4D9C-B9C3-93F76224C42E` / 1.21.2.0 / x64。包中没有测试签名，EXE 与同批 Windows 绿色版逐字节一致，SHA-256 为 `54dbd22dfa46653e88c1c70db8b9a1f9b2c2a89ebe501c74dd5ea49d35bd2984`。
+- Submission 28（`1152921505702825891`）保存后只列出 1.21.2.0，状态为 `Validated`。中英文一览的更新说明已重新打开逐字核对，中文 192 个字符，英文 502 个字符。
+- 仅选 Windows 10/11 Desktop，关闭逐步推出和强制更新。沿用原有 458 字符 `runFullTrust` 说明与认证后立即发布选项。
+- 2026-12-25 提交认证后，[合作伙伴中心](https://partner.microsoft.com/zh-CN/dashboard/products/9PCG7D394JFC/overview)显示“正在认证更新 / 产品更新: 正在认证 (Submission 28)”，通过认证后自动发布。回执与各步截图保存在 `dist/store-1.21.2-submission/submission-receipt.json`。
+
 ## 1.19.0.0 更新（2026-12-17 提交认证）
 
 - 从[正式 Release 构建](https://github.com/Lianzy-Baimiao/LiteView/actions/runs/49988993263)的 `Store-submission-x64` 取得 `LiteView-store-1.19.0.0-x64.msix`，SHA-256 为 `d9fdcf9185628dd17d30df82a4652b907b55170fb401006de8956c8984558745`。
